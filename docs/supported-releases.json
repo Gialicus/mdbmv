@@ -1,18 +1,40 @@
 {
-  "status": "development-unverified",
+  "status": "development-setup-tested",
   "specificationRevision": 2,
-  "targetedServerFamilies": ["8.0"],
-  "testedServerFamilies": [],
+  "targetedServerFamilies": [
+    "8.0"
+  ],
+  "testedServerFamilies": [
+    "8.0"
+  ],
   "driver": {
     "module": "go.mongodb.org/mongo-driver/v2",
     "targetVersion": "v2.9.2",
     "installedVersion": "v2.9.2",
-    "testedVersions": [],
+    "testedVersions": [
+      "v2.9.2"
+    ],
     "versionVerifiedAt": "2026-10-29",
     "source": "https://github.com/mongodb/mongo-go-driver/releases/tag/v2.9.2"
   },
-  "requiredTopologies": ["replicaSet", "shardedThroughMongos"],
-  "testedDeployments": [],
-  "runtimeReleaseAllowlist": [],
-  "notes": "Planning manifest only. No production server family is certified. Before a conforming release, test MongoDB 8.0 in both required topologies and ship an explicit tested runtime allowlist. Do not infer support for newer versions or perform external lifecycle lookups during startup."
+  "requiredTopologies": [
+    "replicaSet",
+    "shardedThroughMongos"
+  ],
+  "testedDeployments": [
+    {
+      "serverVersion": "8.0.32",
+      "topology": "replicaSet",
+      "scope": "ticket02 setup; single node; authenticated and unauthenticated"
+    },
+    {
+      "serverVersion": "8.0.32",
+      "topology": "shardedThroughMongos",
+      "scope": "ticket02 setup; single shard and config member"
+    }
+  ],
+  "runtimeReleaseAllowlist": [
+    "8.0"
+  ],
+  "notes": "Runtime allowlist applies to the implemented Setup API. Setup is tested on MongoDB 8.0.32 in both topologies. This is not certification of the full engine: materialization, fencing, causal reads, streaming, failover and rolling patch acceptance remain pending in tickets 03\u201309. Future families require explicit testing; startup performs no external lifecycle lookup."
 }

@@ -5,6 +5,15 @@ type ErrorCode string
 
 const InvalidConfig ErrorCode = "InvalidConfig"
 
+const (
+	UnsupportedMongoDBVersion ErrorCode = "UnsupportedMongoDBVersion"
+	UnsupportedDeployment     ErrorCode = "UnsupportedDeployment"
+	SetupFailed               ErrorCode = "SetupFailed"
+	IndexConflict             ErrorCode = "IndexConflict"
+	ConfigMismatch            ErrorCode = "ConfigMismatch"
+	StateMismatch             ErrorCode = "StateMismatch"
+)
+
 // Error exposes a stable code and preserves an optional structured cause.
 type Error struct {
 	Code    ErrorCode

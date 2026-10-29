@@ -1,13 +1,13 @@
 # MongoDB Go driver capability mapping
 
 Research date: 2026-10-29. Contract: [specification revision 2](../spec.md).
-Status: implementation guidance, not acceptance evidence. Driver v2.9.2 has now been downloaded and pinned; MongoDB 8.0.32 replica-set and mongos fixtures have been provisioned. No engine/driver integration acceptance tests have run in this workspace.
+Status: setup capabilities are implemented and exercised on driver v2.9.2 with MongoDB 8.0.32 replica set and mongos. Future materialization/streaming capabilities below remain implementation guidance. [Setup API and tested mappings](setup.md).
 
 ## Version selection and support policy
 
-Pin `go.mongodb.org/mongo-driver/v2` to **v2.9.2** when the database adapter is introduced. The upstream latest-release endpoint resolves to that tag; the release includes session timeout inheritance and BSON validation fixes. This is an upstream version observation, not a claim of local installation or testing. [Official release](https://github.com/mongodb/mongo-go-driver/releases/tag/v2.9.2), [release notes](https://www.mongodb.com/docs/drivers/go/current/reference/release-notes/).
+The database adapter pins `go.mongodb.org/mongo-driver/v2` to **v2.9.2**. The upstream latest-release endpoint resolves to that tag; the release includes session timeout inheritance and BSON validation fixes. The release observation is historical; local installation and setup integration are now verified. [Official release](https://github.com/mongodb/mongo-go-driver/releases/tag/v2.9.2), [release notes](https://www.mongodb.com/docs/drivers/go/current/reference/release-notes/).
 
-Only MongoDB **8.0** is initially targeted. The engine's eventual startup allowlist must be explicit and must reject unknown release families. The upstream driver compatibility range is broader than the engine's deployment contract. Additional families require running the complete acceptance matrix, not merely comparing version numbers. See [support manifest](supported-releases.json).
+Only MongoDB **8.0** is initially targeted. The embedded setup allowlist explicitly enables 8.0 and rejects unknown release families. The upstream driver compatibility range is broader than the engine's deployment contract. Additional families require running the complete acceptance matrix, not merely comparing version numbers. See [support manifest](supported-releases.json).
 
 ## Driver mapping
 
@@ -57,5 +57,5 @@ No normative contradiction was established by this review. The following are unr
 - Unknown commit resolution must block later transactions even after a context timeout; local cancellation does not prove the server aborted.
 - BSON-preserving projection needs missing detection via `$type`, rather than `$ifNull` that also transforms undefined; intermediate amplification must be reduced before classifying a final document as too large.
 - Full-refresh scan cursor behavior under concurrent modifications, sharded transactions and lease-write conflicts requires synchronized real-server tests.
-- The manifest currently contains no tested release families. Releasing a conforming engine requires adding 8.0 to a tested allowlist with actual replica-set and sharded acceptance evidence.
-- Earlier sandboxed attempts failed at Go proxy DNS, Docker socket access and Git initialization. A later retry with sandbox escalation succeeded for all three. The environment is now reproducible via `scripts/mongodb-test-env.sh`; engine acceptance remains unverified.
+- The manifest records 8.0 setup evidence in both topologies. A conforming full-engine release still requires the remaining scenario matrix, including failover and rolling patches.
+- Earlier sandboxed attempts failed at Go proxy DNS, Docker socket access and Git initialization. A later retry with sandbox escalation succeeded for all three. The environment is now reproducible via `scripts/mongodb-test-env.sh`; setup evidence is recorded separately from pending full-engine acceptance.

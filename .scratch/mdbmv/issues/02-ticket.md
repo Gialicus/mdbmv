@@ -1,6 +1,6 @@
 # 02: Avviare il setup su un deployment compatibile
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 **Contract:** [spec.md](../../../../spec.md), revision 2.
 

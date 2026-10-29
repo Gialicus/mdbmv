@@ -9,9 +9,8 @@ Ticket status and test evidence, rather than this plan, determine completion.
 
 ## Current scope
 
-The first implementation slice covers configuration validation, normalization,
-and canonical fingerprints. The database engine is not yet implemented and this
-package does not currently materialize views.
+Implemented slices cover configuration validation, canonical fingerprints, and
+database setup. This package does not yet materialize views.
 
 ```go
 configs, err := mdbmv.ParseConfigs([]byte(`[
@@ -28,8 +27,11 @@ _ = fingerprint
 
 `NormalizeConfigs` also accepts typed Go configuration values. Both entry points
 copy mutable inputs and resolve defaults before validation. `CanonicalJSON`
-exposes the exact fingerprint payload bytes. Database namespace byte limits and
-deployment compatibility belong to the unimplemented database preflight.
+exposes the exact fingerprint payload bytes. `Setup(ctx, database, configs)` accepts typed configurations, validates the whole
+set, performs read-only preflight, creates compatible missing structures, and
+initializes each view atomically. It launches no processing tasks and leaves
+the caller’s client open. See [setup](docs/setup.md) for the API, permissions,
+compatibility policy, and limits.
 
 The complete engine contract requires MongoDB 8.0, a replica set or mongos,
 exclusive ownership of output/internal collections, renewable fenced leases,
@@ -46,5 +48,6 @@ GOCACHE=/tmp/mdbmv-build go test -race ./...
 GOCACHE=/tmp/mdbmv-build go vet ./...
 ```
 
-Real replica-set and sharded integration tests are required before claiming
-conformance. No MongoDB server has been tested in this workspace.
+Setup tests run on MongoDB 8.0.32 replica set and mongos, with additional
+authenticated and negative fixtures. See [test environment](docs/test-environment.md)
+and [scenario evidence](docs/conformance.md). Full-engine conformance remains pending.
