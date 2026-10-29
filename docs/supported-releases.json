@@ -1,0 +1,18 @@
+{
+  "status": "development-unverified",
+  "specificationRevision": 2,
+  "targetedServerFamilies": ["8.0"],
+  "testedServerFamilies": [],
+  "driver": {
+    "module": "go.mongodb.org/mongo-driver/v2",
+    "targetVersion": "v2.9.2",
+    "installedVersion": null,
+    "testedVersions": [],
+    "versionVerifiedAt": "2026-10-29",
+    "source": "https://github.com/mongodb/mongo-go-driver/releases/tag/v2.9.2"
+  },
+  "requiredTopologies": ["replicaSet", "shardedThroughMongos"],
+  "testedDeployments": [],
+  "runtimeReleaseAllowlist": [],
+  "notes": "Planning manifest only. No production server family is certified. Before a conforming release, test MongoDB 8.0 in both required topologies and ship an explicit tested runtime allowlist. Do not infer support for newer versions or perform external lifecycle lookups during startup."
+}

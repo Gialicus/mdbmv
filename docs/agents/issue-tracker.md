@@ -1,0 +1,3 @@
+# issue-tracker
+
+Ticket locali in `.scratch/mdbmv/issues/<NN>-<slug>.md`, uno per file, numerati con i blocchi prima dei dipendenti. Specifica autorevole: `spec.md` alla radice. Ogni ticket contiene comportamento da costruire, criteri di accettazione, `Blocked by` e `Status`. I nuovi ticket approvati usano `ready-for-agent`; il lavoro in corso usa `claimed`; il completamento verificato usa `resolved`, con evidenze di test e commit. I commenti si aggiungono sotto `## Comments`. Un ticket si può iniziare solo quando tutti i blocchi sono risolti. La mancanza di un ambiente di integrazione va registrata e non equivale a test passato.
