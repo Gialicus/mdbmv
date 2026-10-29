@@ -1,7 +1,7 @@
 # MongoDB Go driver capability mapping
 
 Research date: 2026-10-29. Contract: [specification revision 2](../spec.md).
-Status: implementation guidance, not acceptance evidence. No MongoDB server or driver integration tests have run in this workspace.
+Status: implementation guidance, not acceptance evidence. Driver v2.9.2 has now been downloaded and pinned; MongoDB 8.0.32 replica-set and mongos fixtures have been provisioned. No engine/driver integration acceptance tests have run in this workspace.
 
 ## Version selection and support policy
 
@@ -58,4 +58,4 @@ No normative contradiction was established by this review. The following are unr
 - BSON-preserving projection needs missing detection via `$type`, rather than `$ifNull` that also transforms undefined; intermediate amplification must be reduced before classifying a final document as too large.
 - Full-refresh scan cursor behavior under concurrent modifications, sharded transactions and lease-write conflicts requires synchronized real-server tests.
 - The manifest currently contains no tested release families. Releasing a conforming engine requires adding 8.0 to a tested allowlist with actual replica-set and sharded acceptance evidence.
-- Current workspace constraints reported by the integration agent: driver download fails at DNS resolution for `proxy.golang.org`; Docker daemon access is denied; Git initialization is denied. These are environment limitations, not successful tests or driver capability defects.
+- Earlier sandboxed attempts failed at Go proxy DNS, Docker socket access and Git initialization. A later retry with sandbox escalation succeeded for all three. The environment is now reproducible via `scripts/mongodb-test-env.sh`; engine acceptance remains unverified.

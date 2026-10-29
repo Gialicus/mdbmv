@@ -6,7 +6,7 @@
   "driver": {
     "module": "go.mongodb.org/mongo-driver/v2",
     "targetVersion": "v2.9.2",
-    "installedVersion": null,
+    "installedVersion": "v2.9.2",
     "testedVersions": [],
     "versionVerifiedAt": "2026-10-29",
     "source": "https://github.com/mongodb/mongo-go-driver/releases/tag/v2.9.2"

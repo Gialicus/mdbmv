@@ -4,6 +4,20 @@ Contract: [specification revision 2](../spec.md).
 
 ## Environment observed on 2026-10-29
 
+Latest retry: sandbox escalation enabled Go dependency downloads, Docker access,
+and Git initialization. The historical restrictions below apply to sandboxed
+commands, and are no longer blockers when approved escalation is used.
+
+- Baseline commit: `f7baa1b`, branch `implement/mdbmv-go`.
+- Driver `go.mongodb.org/mongo-driver/v2 v2.9.2` pinned and downloaded.
+- MongoDB **8.0.32** replica set and single-shard cluster provisioned with
+  `bash scripts/mongodb-test-env.sh start`. Both use isolated Docker containers;
+  the shard is accessed through mongos. This demonstrates fixture availability,
+  not engine conformance. See [test environment](test-environment.md).
+- Existing configuration suite: `GOCACHE=/tmp/mdbmv-build go test ./...` passed.
+
+Historical observations before escalation:
+
 - Go: `go1.27.3 darwin/arm64`.
 - `git init -b main`: `.git: Operation not permitted`. No Git repository,
   integration branch, worktrees, or commits were created.
