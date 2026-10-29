@@ -3,7 +3,7 @@
 Contract: [specification revision 2](../spec.md).
 
 Configuration validation and canonical fingerprints (ticket 01) are implemented.
-Ticket 02 adds the public `Setup(ctx, database, configs)` API for deployment and
+Ticket 02 is resolved and adds the public `Setup(ctx, database, configs)` API for deployment and
 namespace preflight, required indexes, durable compatibility checks, and atomic
 initialization. It does not start workers or materialize documents. Tickets
 03–09 remain pending; full engine conformance is not claimed.

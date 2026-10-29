@@ -51,3 +51,7 @@ names and are dropped through bounded cleanup contexts.
 Observed server version for the 8.0 fixtures on 2026-10-29: **8.0.32**.
 The support allowlist certifies the implemented setup boundary only. See
 [scenario evidence](conformance.md) for the remaining engine obligations.
+
+Cold-start verification: all dedicated containers/network were removed and
+successfully recreated from zero on 2026-10-29, including authenticated replica-set
+bootstrap. Cleanup was verified separately after the setup suite.
