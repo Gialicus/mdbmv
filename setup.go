@@ -30,8 +30,9 @@ func Setup(ctx context.Context, database *mongo.Database, configs []Config) erro
 		timeout = min(timeout, c.Options.OperationTimeoutMs)
 	}
 	s := setupDatabase{
-		db:      database.Client().Database(database.Name(), options.Database().SetReadConcern(readconcern.Majority()).SetWriteConcern(writeconcern.Majority()).SetReadPreference(readpref.Primary())),
-		timeout: time.Duration(timeout) * time.Millisecond,
+		db:         database.Client().Database(database.Name(), options.Database().SetReadConcern(readconcern.Majority()).SetWriteConcern(writeconcern.Majority()).SetReadPreference(readpref.Primary())),
+		timeout:    time.Duration(timeout) * time.Millisecond,
+		joinFields: joinFields(normalized),
 	}
 	retry := normalized[0].Options
 	for _, c := range normalized {
@@ -90,7 +91,7 @@ func (s *setupDatabase) prepare(ctx context.Context, normalized []NormalizedConf
 	}
 	namespaceLimit := 255
 	views := make([]setupView, 0, len(normalized))
-	owned := []string{leasesCollection, resumesCollection, deadLettersCollection}
+	owned := ownedCollections(normalized)
 	for _, c := range normalized {
 		v := setupView{config: c}
 		for _, name := range observedCollections(c) {
@@ -104,7 +105,6 @@ func (s *setupDatabase) prepare(ctx context.Context, normalized []NormalizedConf
 			v.identities = append(v.identities, inputIdentity{Collection: name, UUID: *metadata.UUID})
 		}
 		views = append(views, v)
-		owned = append(owned, c.ViewName)
 	}
 	for _, name := range owned {
 		if len(s.db.Name())+1+len(name) > namespaceLimit {
@@ -137,9 +137,30 @@ func (s *setupDatabase) prepare(ctx context.Context, normalized []NormalizedConf
 }
 
 type setupDatabase struct {
-	db      *mongo.Database
-	timeout time.Duration
-	sharded bool
+	db         *mongo.Database
+	timeout    time.Duration
+	sharded    bool
+	joinFields map[string][]string
+}
+
+func joinFields(configs []NormalizedConfig) map[string][]string {
+	fields := map[string][]string{}
+	for _, c := range configs {
+		fields[c.Source.Collection] = append(fields[c.Source.Collection], "_id")
+		for _, l := range c.Lookups {
+			fields[c.Source.Collection] = append(fields[c.Source.Collection], l.LocalField)
+			fields[l.Collection] = append(fields[l.Collection], "_id")
+		}
+	}
+	return fields
+}
+
+func ownedCollections(configs []NormalizedConfig) []string {
+	names := []string{leasesCollection, resumesCollection, deadLettersCollection}
+	for _, c := range configs {
+		names = append(names, c.ViewName)
+	}
+	return names
 }
 
 func observedCollections(c NormalizedConfig) []string {
@@ -178,14 +199,19 @@ func (s *setupDatabase) collection(ctx context.Context, name string, required, o
 	if !simpleCollation(c.Options.Lookup("collation")) {
 		return nil, setupError(UnsupportedDeployment, "simple default collation required: "+name, nil)
 	}
-	if capped, _ := c.Options.Lookup("capped").BooleanOK(); capped || c.Options.Lookup("timeseries").Type != 0 || c.Options.Lookup("encryptedFields").Type != 0 {
+	if capped, _ := c.Options.Lookup("capped").BooleanOK(); capped || c.Options.Lookup("timeseries").Type != 0 {
 		return nil, setupError(UnsupportedDeployment, "unsupported collection options: "+name, nil)
+	}
+	if encrypted := c.Options.Lookup("encryptedFields"); encrypted.Type != 0 {
+		if owned || encryptedJoinField(encrypted, s.joinFields[name]) {
+			return nil, setupError(UnsupportedDeployment, "encrypted join fields or engine-owned encryption are unsupported: "+name, nil)
+		}
 	}
 	if owned {
 		if validator, ok := c.Options.Lookup("validator").DocumentOK(); ok && len(validator) > 5 {
 			return nil, setupError(UnsupportedDeployment, "validators on engine-owned collections are unsupported: "+name, nil)
 		}
-		for _, key := range []string{"validationLevel", "validationAction", "clusteredIndex"} {
+		for _, key := range []string{"clusteredIndex"} {
 			if c.Options.Lookup(key).Type != 0 {
 				return nil, setupError(UnsupportedDeployment, "incompatible collection option: "+key, nil)
 			}
@@ -198,4 +224,37 @@ func (s *setupDatabase) collection(ctx context.Context, name string, required, o
 		return nil, err
 	}
 	return &c, nil
+}
+
+// Encryption of an ancestor also encrypts every descendant traversal. Metadata
+// is inspected without reading/decrypting documents or interpreting ciphertext.
+func encryptedJoinField(metadata bson.RawValue, joins []string) bool {
+	doc, ok := metadata.DocumentOK()
+	if !ok {
+		return true
+	}
+	fields, ok := doc.Lookup("fields").ArrayOK()
+	if !ok {
+		return true
+	}
+	values, err := fields.Values()
+	if err != nil {
+		return true
+	}
+	for _, value := range values {
+		field, ok := value.DocumentOK()
+		if !ok {
+			return true
+		}
+		path, ok := field.Lookup("path").StringValueOK()
+		if !ok || path == "" {
+			return true
+		}
+		for _, join := range joins {
+			if join == path || strings.HasPrefix(join, path+".") || strings.HasPrefix(path, join+".") {
+				return true
+			}
+		}
+	}
+	return false
 }

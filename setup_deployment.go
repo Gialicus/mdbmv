@@ -159,14 +159,13 @@ func (s *setupDatabase) permissions(ctx context.Context, configs []NormalizedCon
 	if err = require(s.db.Name(), "", "listCollections"); err != nil {
 		return err
 	}
-	owned := []string{leasesCollection, resumesCollection, deadLettersCollection}
+	owned := ownedCollections(configs)
 	for _, c := range configs {
 		for _, name := range observedCollections(c) {
 			if err = require(s.db.Name(), name, "find", "changeStream"); err != nil {
 				return err
 			}
 		}
-		owned = append(owned, c.ViewName)
 	}
 	for _, name := range owned {
 		if err = require(s.db.Name(), name, "find", "insert", "update", "remove", "createCollection", "createIndex", "listIndexes"); err != nil {

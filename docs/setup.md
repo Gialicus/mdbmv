@@ -75,8 +75,12 @@ tracked-unsharded `unsplittable` flag. This internal metadata dependency require
 revalidation before supporting another family. Namespace limits count UTF-8
 bytes: 255 for unsharded collections, 235 for sharded inputs. Metadata listings
 are filtered to one exact collection name; data/index cursors use batch size 1.
-Declared encrypted collections, capped/time-series/views, output validators,
+Declared encrypted join paths (including overlapping ancestors/descendants),
+capped/time-series/views, output validators,
 output/internal TTL indexes, and unsupported unique indexes are rejected.
+Unrelated encrypted input fields and harmless explicit validation defaults are
+accepted. A pre-existing non-unique index can coexist with a required unique
+index; equivalent indexes that prevent creation cause `IndexConflict`.
 
 The [MongoDB limits](https://www.mongodb.com/docs/v8.0/reference/limits/) and
 [config database reference](https://www.mongodb.com/docs/v8.0/reference/config-database/)

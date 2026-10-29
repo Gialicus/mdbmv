@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -131,10 +132,33 @@ func TestSetupCreatesCompleteInitialStateAndRequiredIndexes(t *testing.T) {
 			if resume.Lookup("resumeGeneration").Int64() != 0 || resume.Lookup("revision").Int64() != 0 || resume.Lookup("position").Document().Lookup("kind").StringValue() != "uninitialized" {
 				t.Fatalf("invalid initial resume: %s", resume)
 			}
+			expectedIndexes := map[string]struct {
+				keys   bson.D
+				unique bool
+			}{
+				"_id_":                        {bson.D{{Key: "_id", Value: int32(1)}}, true},
+				"_mv_resume_view_coll_unique": {bson.D{{Key: "viewName", Value: int32(1)}, {Key: "collection", Value: int32(1)}}, true},
+				"_mv_deadletter_unique":       {bson.D{{Key: "viewName", Value: int32(1)}, {Key: "collection", Value: int32(1)}, {Key: "failureEpisode", Value: int32(1)}}, true},
+				"_mv_deadletter_unresolved":   {bson.D{{Key: "viewName", Value: int32(1)}, {Key: "resolved", Value: int32(1)}}, false},
+			}
 			for name, want := range map[string]int{"orders_mv": 1, "_mv_leases": 1, "_mv_resume_tokens": 2, "_mv_dead_letters": 3} {
 				indexes, err := db.Collection(name).Indexes().ListSpecifications(ctx)
 				if err != nil || len(indexes) != want {
 					t.Fatalf("%s indexes=%v, %v", name, indexes, err)
+				}
+				for _, index := range indexes {
+					expected, ok := expectedIndexes[index.Name]
+					if !ok {
+						t.Fatalf("unexpected index: %s", index.Name)
+					}
+					var keys bson.D
+					if err := bson.Unmarshal(index.KeysDocument, &keys); err != nil {
+						t.Fatal(err)
+					}
+					unique := index.Name == "_id_" || (index.Unique != nil && *index.Unique)
+					if !reflect.DeepEqual(keys, expected.keys) || unique != expected.unique || index.ExpireAfterSeconds != nil || (index.Sparse != nil && *index.Sparse) {
+						t.Fatalf("incorrect required index: %+v", index)
+					}
 				}
 			}
 			// A compatible restart must preserve opaque positions and counters.
@@ -179,7 +203,11 @@ func TestSetupRejectsUnsupportedCollectionProfiles(t *testing.T) {
 					case "validator-output":
 						err = db.CreateCollection(ctx, "orders_mv", options.CreateCollection().SetValidator(bson.D{{Key: "status", Value: bson.D{{Key: "$type", Value: "string"}}}}))
 					case "ttl-output", "unique-output":
-						_, err = db.Collection("orders_mv").Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{Key: "status", Value: 1}}, Options: options.Index().SetUnique(profile == "unique-output").SetExpireAfterSeconds(1)})
+						indexOptions := options.Index().SetUnique(profile == "unique-output")
+						if profile == "ttl-output" {
+							indexOptions.SetExpireAfterSeconds(1)
+						}
+						_, err = db.Collection("orders_mv").Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{Key: "status", Value: 1}}, Options: indexOptions})
 					case "long-namespace":
 						configs[0].ViewName = strings.Repeat("é", 130)
 					case "missing-source":
@@ -207,8 +235,12 @@ func TestSetupRejectsUnsupportedServersBeforeWrites(t *testing.T) {
 	for _, uri := range strings.Split(value, ",") {
 		t.Run(uri, func(t *testing.T) {
 			db, ctx := setupFixture(t, uri, nil)
+			var build struct{ Version string }
+			if err := db.Client().Database("admin").RunCommand(ctx, bson.D{{Key: "buildInfo", Value: 1}}).Decode(&build); err != nil {
+				t.Fatal(err)
+			}
 			err := mdbmv.Setup(ctx, db, orderConfig())
-			if strings.Contains(uri, "27183") {
+			if !strings.HasPrefix(build.Version, "8.0.") {
 				requireCode(t, err, mdbmv.UnsupportedMongoDBVersion)
 			} else {
 				requireCode(t, err, mdbmv.UnsupportedDeployment)
@@ -331,7 +363,7 @@ func TestSetupRejectsIndexConflictsWithoutRepair(t *testing.T) {
 func TestSetupRejectsCorruptStateBeforeAnyWrites(t *testing.T) {
 	for _, uri := range integrationURIs(t) {
 		t.Run(uri, func(t *testing.T) {
-			for _, kind := range []string{"fingerprint", "schema", "missing-resume", "orphan-resume", "extra-resume", "position", "counter-type", "input-uuid", "uninitialized-without-refresh", "dead-letter-schema"} {
+			for _, kind := range []string{"fingerprint", "schema", "missing-resume", "orphan-resume", "extra-resume", "position", "counter-type", "input-uuid", "uninitialized-without-refresh", "uninitialized-revision", "uninitialized-commit", "preparing-boundary", "dead-letter-schema"} {
 				t.Run(kind, func(t *testing.T) {
 					monitor, writes := writeMonitor()
 					db, ctx := setupFixture(t, uri, monitor)
@@ -370,6 +402,12 @@ func TestSetupRejectsCorruptStateBeforeAnyWrites(t *testing.T) {
 						}
 					case "uninitialized-without-refresh":
 						setLease("needsRefresh", false)
+					case "uninitialized-revision":
+						_, err = db.Collection("_mv_resume_tokens").UpdateOne(ctx, bson.D{}, bson.D{{Key: "$set", Value: bson.D{{Key: "revision", Value: int64(1)}}}})
+					case "uninitialized-commit":
+						_, err = db.Collection("_mv_resume_tokens").UpdateOne(ctx, bson.D{}, bson.D{{Key: "$set", Value: bson.D{{Key: "lastCommitId", Value: "impossible"}}}})
+					case "preparing-boundary":
+						setLease("refresh", bson.D{{Key: "phase", Value: "preparing"}, {Key: "boundary", Value: bson.Timestamp{T: 1, I: 1}}})
 					case "dead-letter-schema":
 						_, err = db.Collection("_mv_dead_letters").InsertOne(ctx, bson.D{{Key: "viewName", Value: "orders_mv"}, {Key: "schemaVersion", Value: int32(1)}})
 					}
@@ -618,6 +656,61 @@ func TestSetupUsesFiniteOperationsAndTransactionConcerns(t *testing.T) {
 			defer mu.Unlock()
 			if starts < 2 || commits < 2 || len(failures) != 0 {
 				t.Fatalf("transaction starts=%d commits=%d failures=%v", starts, commits, failures)
+			}
+		})
+	}
+}
+
+func TestSetupAcceptsCompatibleExistingOptionsAndNonUniqueIndex(t *testing.T) {
+	for _, uri := range integrationURIs(t) {
+		t.Run(uri, func(t *testing.T) {
+			db, ctx := setupFixture(t, uri, nil)
+			if err := db.CreateCollection(ctx, "orders_mv", options.CreateCollection().SetValidationLevel("strict").SetValidationAction("error")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Collection("_mv_resume_tokens").Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{Key: "viewName", Value: 1}, {Key: "collection", Value: 1}}, Options: options.Index().SetName("existing_non_unique")}); err != nil {
+				t.Fatal(err)
+			}
+			if err := mdbmv.Setup(ctx, db, orderConfig()); err != nil {
+				t.Fatal(err)
+			}
+			indexes, err := db.Collection("_mv_resume_tokens").Indexes().ListSpecifications(ctx)
+			if err != nil || len(indexes) != 3 {
+				t.Fatalf("existing index not preserved alongside required index: %v %v", indexes, err)
+			}
+		})
+	}
+}
+
+func TestSetupRejectsEncryptedJoinPathsAndAcceptsOtherEncryptedFields(t *testing.T) {
+	for _, uri := range integrationURIs(t) {
+		t.Run(uri, func(t *testing.T) {
+			for _, path := range []string{"secret", "customerId", "customer"} {
+				t.Run(path, func(t *testing.T) {
+					db, ctx := setupFixture(t, uri, nil)
+					if err := db.CreateCollection(ctx, "customers"); err != nil {
+						t.Fatal(err)
+					}
+					err := db.RunCommand(ctx, bson.D{{Key: "create", Value: "encrypted"}, {Key: "encryptedFields", Value: bson.D{{Key: "fields", Value: bson.A{bson.D{{Key: "path", Value: path}, {Key: "bsonType", Value: "string"}, {Key: "keyId", Value: bson.Binary{Subtype: 4, Data: make([]byte, 16)}}}}}}}}).Err()
+					if err != nil {
+						t.Fatal(err)
+					}
+					configs := orderConfig()
+					configs[0].Source.Collection = "encrypted"
+					local := "customerId"
+					if path == "customer" {
+						local = "customer.id"
+					}
+					configs[0].Lookups = []mdbmv.Lookup{{Collection: "customers", LocalField: local, As: "customer", Fields: []string{"name"}}}
+					err = mdbmv.Setup(ctx, db, configs)
+					if path == "secret" {
+						if err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						requireCode(t, err, mdbmv.UnsupportedDeployment)
+					}
+				})
 			}
 		})
 	}

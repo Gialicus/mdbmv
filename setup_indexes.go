@@ -79,8 +79,10 @@ func (s *setupDatabase) checkIndexes(ctx context.Context, name string) (map[stri
 			invalidOptions := sparse || r.Lookup("partialFilterExpression").Type != 0 || r.Lookup("expireAfterSeconds").Type != 0 || !simpleCollation(r.Lookup("collation"))
 			matched := false
 			for _, required := range requiredIndexes(name) {
-				if indexName == required.name || matchingKeys(keys, required.keys) {
-					if indexName != required.name || !matchingKeys(keys, required.keys) || invalidOptions || (indexName != "_id_" && unique != required.unique) {
+				sameKeys := matchingKeys(keys, required.keys)
+				sameOptions := !invalidOptions && (indexName == "_id_" || unique == required.unique)
+				if indexName == required.name || (sameKeys && sameOptions) {
+					if indexName != required.name || !sameKeys || !sameOptions {
 						return setupError(IndexConflict, "required index conflicts: "+name+"/"+indexName, nil)
 					}
 					found[required.name] = true
