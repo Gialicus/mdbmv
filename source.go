@@ -34,7 +34,7 @@ func (t *Tenure) RunSource(ctx context.Context) error {
 				return e
 			}
 			return t.sourceEpoch(runCtx, state)
-		})
+		}, &t.sourceRun)
 		if !errors.Is(err, errSourceReopen) {
 			break
 		}
@@ -42,7 +42,15 @@ func (t *Tenure) RunSource(ctx context.Context) error {
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.rejectIncompatible(ctx, err)
+	// A terminal callback from a retired tenure cannot publish through the
+	// writer's newly acquired authority. A failure already recorded by preflight
+	// retains its specific public error even though that recording revoked t.
+	if w.current != t || t.lost && w.brokenCause == nil {
+		return t.lostError()
+	}
+	if !t.lost {
+		w.rejectIncompatible(ctx, err)
+	}
 	if errors.Is(err, context.Canceled) && t.lost {
 		return t.lostError()
 	}
@@ -117,36 +125,49 @@ func (t *Tenure) readSource(ctx context.Context, stream *mongo.ChangeStream, b *
 	return ctx.Err()
 }
 func (t *Tenure) flushSource(ctx context.Context, b *sourceBuffer, state sourcePosition) error {
-	var completed time.Time
 	o := t.writer.config.Options
 	for {
-		snapshot, err := b.take(ctx, completed, o)
+		snapshot, err := b.take(ctx, t.sourceRun.completed, o)
 		if err != nil {
 			return err
 		}
 		batch := int(min(o.FlushTransactionBatchSize, o.MaxBufferSize))
 		for start := 0; start < len(snapshot.ids); start += batch {
 			ids := snapshot.ids[start:min(len(snapshot.ids), start+batch)]
-			if err = t.retrySource(ctx, func() error { return t.applySourceBatch(ctx, ids, snapshot.required, state) }); err != nil {
+			if err = t.retrySource(ctx, func() error { return t.applySourceBatch(ctx, ids, snapshot.required, state) }, nil); err != nil {
 				return err
 			}
 		}
 		commitID := bson.NewObjectID().Hex()
-		if err = t.retrySource(ctx, func() error { return t.checkpointSource(ctx, state, snapshot.token, commitID) }); err != nil {
+		if err = t.retrySource(ctx, func() error { return t.checkpointSource(ctx, state, snapshot.token, commitID) }, nil); err != nil {
 			return err
 		}
 		state.revision++
-		completed = time.Now()
+		t.sourceRun.completed = time.Now()
+		t.sourceRun.checkpoints++
 		b.acknowledge()
 	}
 }
-func (t *Tenure) retrySource(ctx context.Context, fn func() error) error {
+
+type sourceRun struct {
+	completed   time.Time
+	checkpoints uint64
+}
+
+func (t *Tenure) retrySource(ctx context.Context, fn func() error, progress *sourceRun) error {
 	o := t.writer.config.Options
 	for attempt := int64(0); ; attempt++ {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		var before uint64
+		if progress != nil {
+			before = progress.checkpoints
+		}
 		err := classifySourceError(fn())
+		if progress != nil && progress.checkpoints != before {
+			attempt = 0
+		}
 		if err == nil {
 			return nil
 		}

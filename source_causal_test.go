@@ -23,70 +23,20 @@ func TestSourcePausedShardCannotCompleteCausalPrefix(t *testing.T) {
 	}
 	for _, uri := range integrationURIs(t) {
 		t.Run(uri, func(t *testing.T) {
-			guarded := make(chan bson.Timestamp, 1)
-			release := make(chan struct{})
+			barrier := newCausalGuardBarrier()
+			defer barrier.resume()
 			failed := make(chan struct{}, 1)
-			var mu sync.Mutex
-			var delivered bson.Timestamp
-			var intercepted, paused atomic.Bool
-			var once sync.Once
-			defer once.Do(func() { close(release) })
-			monitor := &event.CommandMonitor{
-				Succeeded: func(_ context.Context, e *event.CommandSucceededEvent) {
-					if e.CommandName != "aggregate" && e.CommandName != "getMore" {
-						return
-					}
-					for _, field := range []string{"firstBatch", "nextBatch"} {
-						if a, ok := e.Reply.Lookup("cursor", field).ArrayOK(); ok {
-							items, _ := a.Values()
-							for _, item := range items {
-								doc, ok := item.DocumentOK()
-								if !ok {
-									continue
-								}
-								if _, ok := doc.Lookup("operationType").StringValueOK(); !ok {
-									continue
-								}
-								sec, inc, ok := doc.Lookup("clusterTime").TimestampOK()
-								if ok {
-									mu.Lock()
-									delivered = bson.Timestamp{T: sec, I: inc}
-									mu.Unlock()
-								}
-							}
-						}
-					}
-				},
-				Started: func(ctx context.Context, e *event.CommandStartedEvent) {
-					if e.CommandName != "update" {
-						return
-					}
-					if start, _ := e.Command.Lookup("startTransaction").BooleanOK(); !start {
-						return
-					}
-					mu.Lock()
-					bound := delivered
-					mu.Unlock()
-					if bound == (bson.Timestamp{}) || !intercepted.CompareAndSwap(false, true) {
-						return
-					}
-					sec, inc, _ := e.Command.Lookup("readConcern", "afterClusterTime").TimestampOK()
-					guarded <- bson.Timestamp{T: sec, I: inc}
+			var paused atomic.Bool
+			barrier.monitor.Failed = func(_ context.Context, e *event.CommandFailedEvent) {
+				if paused.Load() && e.CommandName == "aggregate" {
 					select {
-					case <-release:
-					case <-ctx.Done():
+					case failed <- struct{}{}:
+					default:
 					}
-				},
-				Failed: func(_ context.Context, e *event.CommandFailedEvent) {
-					if paused.Load() && e.CommandName == "aggregate" {
-						select {
-						case failed <- struct{}{}:
-						default:
-						}
-					}
-				},
+				}
 			}
-			db, ctx := setupFixture(t, uri, monitor)
+
+			db, ctx := setupFixture(t, uri, barrier.monitor)
 			var hello bson.Raw
 			if err := db.RunCommand(ctx, bson.D{{Key: "hello", Value: 1}}).Decode(&hello); err != nil {
 				t.Fatal(err)
@@ -133,13 +83,11 @@ func TestSourcePausedShardCannotCompleteCausalPrefix(t *testing.T) {
 			}
 			var lowerBound bson.Timestamp
 			select {
-			case lowerBound = <-guarded:
+			case lowerBound = <-barrier.guarded:
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			mu.Lock()
-			eventTime := delivered
-			mu.Unlock()
+			eventTime := barrier.eventTime()
 			if !timestampAtLeast(lowerBound, eventTime) {
 				t.Fatalf("snapshot %v predates delivered event %v", lowerBound, eventTime)
 			}
@@ -158,7 +106,7 @@ func TestSourcePausedShardCannotCompleteCausalPrefix(t *testing.T) {
 				t.Fatalf("pause %s: %v %s", container, err, out)
 			}
 			paused.Store(true)
-			once.Do(func() { close(release) })
+			barrier.resume()
 			select {
 			case <-failed:
 			case err := <-done:

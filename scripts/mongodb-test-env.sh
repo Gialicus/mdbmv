@@ -59,7 +59,7 @@ start_container "$prefix-config" --network "$prefix" "$image" \
   --configsvr --replSet cfg --port 27017 --bind_ip_all
 init_rs "$prefix-config" '{_id:"cfg",configsvr:true,members:[{_id:0,host:"mdbmv-ticket02-config:27017"}]}'
 start_container "$prefix-shard" --network "$prefix" "$image" \
-  --shardsvr --replSet shard --port 27017 --bind_ip_all --setParameter enableTestCommands=1
+  --shardsvr --replSet shard --port 27017 --bind_ip_all --setParameter enableTestCommands=1 --setParameter periodicNoopIntervalSecs=1
 init_rs "$prefix-shard" '{_id:"shard",members:[{_id:0,host:"mdbmv-ticket02-shard:27017"}]}'
 start_container "$prefix-mongos" --network "$prefix" -p 127.0.0.1:27181:27017 "$image" \
   mongos --configdb cfg/mdbmv-ticket02-config:27017 --port 27017 --bind_ip_all --setParameter enableTestCommands=1
@@ -68,7 +68,7 @@ docker exec "$prefix-mongos" mongosh --quiet --eval \
 
 # A second shard supports the physical pause/causal-bound integration scenario.
 start_container "$prefix-lagshard" --network "$prefix" "$image" \
-  --shardsvr --replSet lag --port 27017 --bind_ip_all --setParameter enableTestCommands=1
+  --shardsvr --replSet lag --port 27017 --bind_ip_all --setParameter enableTestCommands=1 --setParameter periodicNoopIntervalSecs=1
 init_rs "$prefix-lagshard" '{_id:"lag",members:[{_id:0,host:"mdbmv-ticket02-lagshard:27017"}]}'
 docker exec "$prefix-mongos" mongosh --quiet --eval \
   'const r=db.adminCommand({addShard:"lag/mdbmv-ticket02-lagshard:27017"}); if (!r.ok) throw Error(EJSON.stringify(r))' >/dev/null

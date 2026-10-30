@@ -2,7 +2,9 @@ package mdbmv
 
 import (
 	"context"
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 func (t *Tenure) transaction(parent context.Context, work func(context.Context) error) error {
@@ -51,4 +53,12 @@ func (t *Tenure) transaction(parent context.Context, work func(context.Context) 
 			return setupError(LeaseLost, "materialization commit outcome unresolved", err)
 		}
 	}
+}
+
+func (t *Tenure) markProgress(ctx context.Context) error {
+	result, err := t.writer.store.db.Collection(leasesCollection).UpdateOne(ctx, t.filter(false), mongo.Pipeline{bson.D{{Key: "$set", Value: bson.D{{Key: "lastProgressAt", Value: "$$NOW"}, {Key: "updatedAt", Value: "$$NOW"}}}}}, options.UpdateOne().SetCollation(binaryCollation()))
+	if err == nil && result.MatchedCount != 1 {
+		return t.lostError()
+	}
+	return err
 }

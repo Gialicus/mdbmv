@@ -1,5 +1,5 @@
 {
-  "status": "development-setup-and-writer-tested",
+  "status": "development-setup-writer-and-source-tested",
   "specificationRevision": 2,
   "targetedServerFamilies": [
     "8.0"
@@ -25,16 +25,16 @@
     {
       "serverVersion": "8.0.32",
       "topology": "replicaSet",
-      "scope": "ticket02 setup; single node; authenticated and unauthenticated; ticket03 writer (unauthenticated)"
+      "scope": "ticket02 setup; single node; authenticated and unauthenticated; ticket03 writer (unauthenticated); ticket04 source streams and checkpoints"
     },
     {
       "serverVersion": "8.0.32",
       "topology": "shardedThroughMongos",
-      "scope": "ticket02 setup; single shard and config member; ticket03 writer with unsharded and ranged-_id sharded inputs"
+      "scope": "ticket02 setup; single shard and config member; ticket03 writer with unsharded and ranged-_id sharded inputs; ticket04 source streams/checkpoints and a physical causal-pause test across two shards"
     }
   ],
   "runtimeReleaseAllowlist": [
     "8.0"
   ],
-  "notes": "Runtime allowlist covers Setup and the manually driven fenced Writer API on MongoDB 8.0.32. This is not full-engine certification: streams, refresh, lifecycle, failover, rolling patches and remaining scenarios require tickets 04\u201309. Future families require explicit testing; startup performs no external lifecycle lookup."
+  "notes": "Runtime allowlist covers Setup, the manually driven fenced Writer and the per-tenure source processor on MongoDB 8.0.32. This is not full-engine certification: lookup streams, refresh, lifecycle, failover, rolling patches and remaining scenarios require tickets 05–09. Future families require explicit testing; startup performs no external lifecycle lookup."
 }

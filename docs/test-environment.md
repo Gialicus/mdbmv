@@ -18,7 +18,10 @@ tracks 8.0 patches; record `db.version()` with every acceptance run.
 The replica set uses a direct connection because its advertised container-local
 address differs from the host port. It is not a direct connection to a shard.
 The sharded fixture has one config-server replica-set member and two single-member shard replica sets. The second shard was added for
-ticket 04’s physical CAUSAL-01 pause test. It does not simulate elections or
+ticket 04’s physical CAUSAL-01 pause test. Both shards use a one-second periodic
+noop interval so an idle shard does not hold up change-stream high-water marks
+for the default ten-second interval. This is fixture tuning, not an engine
+requirement. It does not simulate elections or
 rolling upgrades. A separate replica set enables authentication
 and tests limited namespace grants; `root` / `fixture` are public local-only test
 credentials. Test commands are enabled for transaction failure injection.

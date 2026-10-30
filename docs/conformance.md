@@ -33,7 +33,7 @@ Status `not run` is not acceptance evidence. Unit-test mappings are added only a
 | FAN-05 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | BUF-01 | TestSourceBufferKeepsLaterGenerationAndCountsBothSlots; TestSourceLaterUpdateSurvivesDetachedSnapshot | source boundary passed; immutable detached generation and later same-ID work |
 | BUF-02 | TestSourceBufferCapacityOneWakesOnCheckpointAndCancellation; TestSourceCapacityOneProcessesPrefetchedBatchAndTypedIDs; TestSourceCancellationWakesFullBufferAndKeepsClientUsable; TestSourceReleaseStopsIdleReader | source boundary passed; capacity 1, driver batches 2..4, slot accounting and wake-up |
-| SCHED-01 | TestSourceSchedulingRespectsThrottleAndDebounceCeiling | unit/contract passed; continuous-event debounce ceiling and throttle beyond maxWait |
+| SCHED-01 | TestSourceSchedulingRespectsThrottleAndDebounceCeiling; TestSourceReopenPreservesCheckpointThrottle | unit/contract passed; continuous-event debounce ceiling and throttle beyond maxWait |
 | CAUSAL-01 | TestSourceDeliveredEventCausallyBoundsDelayedSnapshot; TestSourcePausedShardCannotCompleteCausalPrefix | source boundary passed; event bound on first guard, physical lookup shard pause through mongos, no early output/checkpoint |
 | CAUSAL-02 | TestWriterTransfersCausalChainAcrossSessions; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
 | LEASE-01 | TestWriterContendersAcquireOnlyOneTenure; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
@@ -43,7 +43,7 @@ Status `not run` is not acceptance evidence. Unit-test mappings are added only a
 | TX-01 | TestSourceCrashAfterBatchRetainsPrefixForReplay; TestSourceAppliesEventsAndResumesFromDurablePrefix | source boundary passed; cancellation between batches preserves old token and replays safely |
 | TX-02 | TestWriterUncertainCommitRevokesTenure; TestSourceUncertainCheckpointCannotBeOvertaken | writer/source boundaries passed; actual commit with uncertain acknowledgement, no later work |
 | TX-03 | TestSourceCheckpointConditionalRecovery; TestSourceCompatibilityFailureKeepsSpecificError | source boundary passed; own commitId adoption, different revision/new generation reopen, missing record StateMismatch without recreation |
-| ERR-01 | TestSourceRetriesInfrastructureBeyondOneRound; TestSourceClassificationUsesLabelsAndStableCodes | source boundary passed; repeated server timeouts exceed retry round without dropping prefix/dead-lettering; failover remains ticket 09 |
+| ERR-01 | TestSourceRetriesInfrastructureBeyondOneRound; TestSourceClassificationUsesLabelsAndStableCodes; TestSourceReaderRetryRoundResetsAfterCheckpointProgress | source boundary passed; repeated server timeouts exceed retry round without dropping prefix/dead-lettering; failover remains ticket 09 |
 | ERR-02 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | ERR-03 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | ERR-04 | Pending later-ticket implementation; environments available, scenario not executed | not run |
@@ -181,3 +181,10 @@ blocks a real lookup read, verifies the prefix remains uncommitted, unpauses,
 and checks convergence. This is not a failover or rolling-upgrade test. The
 replica-set branch intentionally skips; the mongos branch executes when
 `MDBMV_TEST_CAUSAL_LAG=1`. See [fixture instructions](test-environment.md).
+
+Review regressions cover a late failed reader response held across release and
+same-writer reacquisition (`TestSourceObsoleteFailureCannotBreakReacquiredTenure`),
+reader reopening before throttle expires (`TestSourceReopenPreservesCheckpointThrottle`),
+and an infrastructure retry round interrupted by successful checkpoint progress
+(`TestSourceReaderRetryRoundResetsAfterCheckpointProgress`). All three must pass
+before the ticket is resolved.

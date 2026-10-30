@@ -108,14 +108,7 @@ func (t *Tenure) applyAttempt(parent context.Context, ids []bson.RawValue) error
 				return err
 			}
 		}
-		result, err := w.store.db.Collection(leasesCollection).UpdateOne(ctx, t.filter(false), mongo.Pipeline{bson.D{{Key: "$set", Value: bson.D{{Key: "lastProgressAt", Value: "$$NOW"}, {Key: "updatedAt", Value: "$$NOW"}}}}}, options.UpdateOne().SetCollation(binaryCollation()))
-		if err != nil {
-			return err
-		}
-		if result.MatchedCount != 1 {
-			return t.lostError()
-		}
-		return nil
+		return t.markProgress(ctx)
 	})
 }
 

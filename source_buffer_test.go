@@ -108,3 +108,26 @@ func TestSourceBufferCapacityOneWakesOnCheckpointAndCancellation(t *testing.T) {
 		t.Fatalf("canceled epoch published work: %v", err)
 	}
 }
+
+func TestSourceReaderRetryRoundResetsAfterCheckpointProgress(t *testing.T) {
+	tenure := &Tenure{writer: &Writer{config: NormalizedConfig{Options: ResolvedOptions{FlushAttemptLimit: 2, RetryMinMs: 1, RetryMaxMs: 2000}}}}
+	run := &sourceRun{}
+	attempts := 0
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	err := tenure.retrySource(ctx, func() error {
+		attempts++
+		switch attempts {
+		case 1:
+			return errors.New("temporary reader failure")
+		case 2:
+			run.checkpoints++
+			return errors.New("another failure after checkpoint")
+		default:
+			return nil
+		}
+	}, run)
+	if err != nil || attempts != 3 {
+		t.Fatalf("successful progress did not reset reader retry round: attempts=%d error=%v", attempts, err)
+	}
+}

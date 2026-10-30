@@ -38,7 +38,8 @@ For each pending generation, scheduling uses exactly
 `max(C + throttle, min(L + debounce, F + maxWait))`, omitting throttle before the
 first acknowledged checkpoint. `F`, `L`, and `C` use Go monotonic time.
 `maxWaitMs` caps debounce extension and cannot override throttle. Batch completion
-alone does not update `C`.
+alone does not update `C`. The tenure retains `C` across reader reopen and
+cancel/restart, and a successful checkpoint resets reader-recovery retry rounds.
 
 A snapshot applies all its batches before checkpointing. Each transaction starts
 with the lease guard and checks the expected durable source generation/revision
@@ -64,7 +65,8 @@ infrastructure failure advances a prefix or creates a dead letter.
 Cancellation joins the reader, closes the cursor with a separate bounded context,
 and returns without draining volatile work. Durable replay covers that work.
 Release, local lease loss and same-writer reacquisition cancel old readers and
-wake capacity/scheduling waits. The borrowed client remains usable. Engine-wide
+wake capacity/scheduling waits. A delayed terminal error from a retired tenure
+cannot publish broken state or revoke the newly acquired tenure. The borrowed client remains usable. Engine-wide
 drain deadlines, health, metrics and lifecycle arbitration belong to ticket 08.
 
 ## Error mapping for this slice

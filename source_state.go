@@ -123,7 +123,7 @@ func (t *Tenure) sourceBatch(ctx context.Context, ids []bson.RawValue, state sou
 				return err
 			}
 		}
-		return t.sourceProgress(ctx)
+		return t.markProgress(ctx)
 	})
 	if !t.lost && len(ids) > 1 && batchLimitError(err) {
 		mid := len(ids) / 2
@@ -131,13 +131,6 @@ func (t *Tenure) sourceBatch(ctx context.Context, ids []bson.RawValue, state sou
 			return err
 		}
 		return t.sourceBatch(ctx, ids[mid:], state)
-	}
-	return err
-}
-func (t *Tenure) sourceProgress(ctx context.Context) error {
-	result, err := t.writer.store.db.Collection(leasesCollection).UpdateOne(ctx, t.filter(false), mongo.Pipeline{bson.D{{Key: "$set", Value: bson.D{{Key: "lastProgressAt", Value: "$$NOW"}, {Key: "updatedAt", Value: "$$NOW"}}}}}, options.UpdateOne().SetCollation(binaryCollation()))
-	if err == nil && result.MatchedCount != 1 {
-		return t.lostError()
 	}
 	return err
 }
@@ -164,7 +157,7 @@ func (t *Tenure) checkpointSource(ctx context.Context, state sourcePosition, tok
 		if result.MatchedCount != 1 {
 			return errSourceReopen
 		}
-		return t.sourceProgress(ctx)
+		return t.markProgress(ctx)
 	})
 	if !errors.Is(err, errSourceReopen) {
 		return err

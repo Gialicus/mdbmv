@@ -596,61 +596,9 @@ func TestSourceCancellationWakesFullBufferAndKeepsClientUsable(t *testing.T) {
 func TestSourceDeliveredEventCausallyBoundsDelayedSnapshot(t *testing.T) {
 	for _, uri := range integrationURIs(t) {
 		t.Run(uri, func(t *testing.T) {
-			var mu sync.Mutex
-			var delivered bson.Timestamp
-			guarded := make(chan bson.Timestamp, 1)
-			release := make(chan struct{})
-			var once sync.Once
-			var intercepted atomic.Bool
-			defer once.Do(func() { close(release) })
-			monitor := &event.CommandMonitor{
-				Succeeded: func(_ context.Context, e *event.CommandSucceededEvent) {
-					if e.CommandName != "aggregate" && e.CommandName != "getMore" {
-						return
-					}
-					for _, field := range []string{"firstBatch", "nextBatch"} {
-						if a, ok := e.Reply.Lookup("cursor", field).ArrayOK(); ok {
-							items, _ := a.Values()
-							for _, item := range items {
-								doc, ok := item.DocumentOK()
-								if !ok {
-									continue
-								}
-								if _, ok := doc.Lookup("operationType").StringValueOK(); !ok {
-									continue
-								}
-								sec, inc, ok := doc.Lookup("clusterTime").TimestampOK()
-								if ok {
-									mu.Lock()
-									delivered = bson.Timestamp{T: sec, I: inc}
-									mu.Unlock()
-								}
-							}
-						}
-					}
-				},
-				Started: func(ctx context.Context, e *event.CommandStartedEvent) {
-					if e.CommandName != "update" {
-						return
-					}
-					if start, _ := e.Command.Lookup("startTransaction").BooleanOK(); !start {
-						return
-					}
-					mu.Lock()
-					bound := delivered
-					mu.Unlock()
-					if bound == (bson.Timestamp{}) || !intercepted.CompareAndSwap(false, true) {
-						return
-					}
-					sec, inc, _ := e.Command.Lookup("readConcern", "afterClusterTime").TimestampOK()
-					guarded <- bson.Timestamp{T: sec, I: inc}
-					select {
-					case <-release:
-					case <-ctx.Done():
-					}
-				},
-			}
-			db, ctx := setupFixture(t, uri, monitor)
+			barrier := newCausalGuardBarrier()
+			defer barrier.resume()
+			db, ctx := setupFixture(t, uri, barrier.monitor)
 			c := boundedSourceConfig(1, 1)
 			if err := mdbmv.Setup(ctx, db, orderConfig()); err != nil {
 				t.Fatal(err)
@@ -664,18 +612,16 @@ func TestSourceDeliveredEventCausallyBoundsDelayedSnapshot(t *testing.T) {
 			}
 			var bound bson.Timestamp
 			select {
-			case bound = <-guarded:
+			case bound = <-barrier.guarded:
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			mu.Lock()
-			eventTime := delivered
-			mu.Unlock()
+			eventTime := barrier.eventTime()
 			if !timestampAtLeast(bound, eventTime) {
 				t.Fatalf("snapshot lower bound %v precedes delivered event %v", bound, eventTime)
 			}
 			assertBSON(t, sourceResume(t, ctx, db).Lookup("revision"), int64(0))
-			once.Do(func() { close(release) })
+			barrier.resume()
 			awaitSource(t, ctx, func() bool { return sourceResume(t, ctx, db).Lookup("revision").Int64() == 1 })
 			assertBSON(t, readOutput(t, ctx, db, 1).Lookup("status"), "causal")
 		})
@@ -696,6 +642,118 @@ func TestSourceCompatibilityFailureKeepsSpecificError(t *testing.T) {
 				t.Fatal(err)
 			}
 			requireCode(t, tenure.RunSource(ctx), mdbmv.StateMismatch)
+		})
+	}
+}
+
+func TestSourceObsoleteFailureCannotBreakReacquiredTenure(t *testing.T) {
+	for _, uri := range integrationURIs(t) {
+		t.Run(uri, func(t *testing.T) {
+			failed := make(chan struct{})
+			opened := make(chan struct{}, 1)
+			release := make(chan struct{})
+			var intercepted atomic.Bool
+			var once sync.Once
+			defer once.Do(func() { close(release) })
+			monitor := &event.CommandMonitor{Succeeded: func(_ context.Context, e *event.CommandSucceededEvent) {
+				if e.CommandName == "aggregate" {
+					select {
+					case opened <- struct{}{}:
+					default:
+					}
+				}
+			}, Failed: func(_ context.Context, e *event.CommandFailedEvent) {
+				if e.CommandName == "getMore" && intercepted.CompareAndSwap(false, true) {
+					close(failed)
+					<-release
+				}
+			}}
+			db, ctx := setupFixture(t, uri, monitor)
+			c := boundedSourceConfig(1, 1)
+			if err := mdbmv.Setup(ctx, db, orderConfig()); err != nil {
+				t.Fatal(err)
+			}
+			establishSourceBaseline(t, ctx, db)
+			writer := newTestWriter(t, db, c)
+			old := acquireTestTenure(t, ctx, writer, "old-reader")
+			_, done := runTestSource(t, ctx, old)
+			select {
+			case <-opened:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			configureWriterFailure(t, ctx, db, bson.D{{Key: "times", Value: 1}}, bson.D{{Key: "failCommands", Value: bson.A{"getMore"}}, {Key: "errorCode", Value: int32(13)}, {Key: "errorLabels", Value: bson.A{}}})
+			select {
+			case <-failed:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			if err := old.Release(ctx); err != nil {
+				t.Fatal(err)
+			}
+			current := acquireTestTenure(t, ctx, writer, "new-reader")
+			once.Do(func() { close(release) })
+			select {
+			case err := <-done:
+				requireCode(t, err, mdbmv.LeaseLost)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			if err := current.Apply(ctx, []bson.RawValue{rawID(t, 1)}, bson.Timestamp{}); err != nil {
+				t.Fatal("obsolete failure revoked new tenure:", err)
+			}
+			lease := readLease(t, ctx, db)
+			assertBSON(t, lease.Lookup("broken"), false)
+			assertBSON(t, lease.Lookup("holder"), "new-reader")
+		})
+	}
+}
+func TestSourceReopenPreservesCheckpointThrottle(t *testing.T) {
+	for _, uri := range integrationURIs(t) {
+		t.Run(uri, func(t *testing.T) {
+			var opens atomic.Int64
+			monitor := &event.CommandMonitor{Started: func(_ context.Context, e *event.CommandStartedEvent) {
+				if e.CommandName != "aggregate" {
+					return
+				}
+				a, ok := e.Command.Lookup("pipeline").ArrayOK()
+				if !ok {
+					return
+				}
+				stages, _ := a.Values()
+				if len(stages) > 0 && stages[0].Document().Lookup("$changeStream").Type != 0 {
+					opens.Add(1)
+				}
+			}}
+			db, ctx := setupFixture(t, uri, monitor)
+			c := boundedSourceConfig(1, 1)
+			c.Options.ThrottleMs = sourceInt(5000)
+			if err := mdbmv.Setup(ctx, db, orderConfig()); err != nil {
+				t.Fatal(err)
+			}
+			establishSourceBaseline(t, ctx, db)
+			tenure := acquireTestTenure(t, ctx, newTestWriter(t, db, c), "reopen-throttle")
+			cancel, _ := runTestSource(t, ctx, tenure)
+			defer cancel()
+			if _, err := db.Collection("orders").InsertOne(ctx, bson.D{{Key: "_id", Value: 1}, {Key: "status", Value: "first"}}); err != nil {
+				t.Fatal(err)
+			}
+			awaitSource(t, ctx, func() bool { return sourceResume(t, ctx, db).Lookup("revision").Int64() == 1 })
+			configureWriterFailure(t, ctx, db, bson.D{{Key: "times", Value: 1}}, bson.D{{Key: "failCommands", Value: bson.A{"getMore"}}, {Key: "errorCode", Value: int32(50)}, {Key: "errorLabels", Value: bson.A{}}})
+			awaitSource(t, ctx, func() bool { return opens.Load() >= 2 })
+			if _, err := db.Collection("orders").UpdateOne(ctx, bson.D{{Key: "_id", Value: 1}}, bson.D{{Key: "$set", Value: bson.D{{Key: "status", Value: "later"}}}}); err != nil {
+				t.Fatal(err)
+			}
+			timer := time.NewTimer(250 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			assertBSON(t, sourceResume(t, ctx, db).Lookup("revision"), int64(1))
+			awaitSource(t, ctx, func() bool { return sourceResume(t, ctx, db).Lookup("revision").Int64() == 2 })
+			assertBSON(t, readOutput(t, ctx, db, 1).Lookup("status"), "later")
 		})
 	}
 }
