@@ -21,7 +21,7 @@ func (w *Writer) rejectIncompatible(ctx context.Context, cause error) {
 		return
 	}
 	switch public.Code {
-	case ConfigMismatch, StateMismatch, IndexConflict, UnsupportedDeployment, UnsupportedMongoDBVersion, BrokenView:
+	case ConfigMismatch, StateMismatch, IndexConflict, UnsupportedDeployment, UnsupportedMongoDBVersion, BrokenView, ObservedNamespaceChanged, MalformedChangeEvent, UnsupportedChangeEvent:
 	default:
 		return
 	}
@@ -30,7 +30,7 @@ func (w *Writer) rejectIncompatible(ctx context.Context, cause error) {
 	if tenure == nil || tenure.lost {
 		return
 	}
-	defer func() { tenure.lost = true }()
+	defer tenure.revoke()
 	for attempt := int64(0); attempt < w.config.Options.FlushAttemptLimit; attempt++ {
 		err := tenure.transaction(ctx, func(ctx context.Context) error {
 			set := bson.D{{Key: "broken", Value: true}, {Key: "brokenReason", Value: literal(string(public.Code))}, {Key: "needsRefresh", Value: true}, {Key: "holderReady", Value: false}, {Key: "updatedAt", Value: "$$NOW"}}

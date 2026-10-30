@@ -33,7 +33,7 @@ func (t *Tenure) Release(ctx context.Context) error {
 		return t.lostError()
 	}
 	err := t.updateLease(ctx, false, releaseUpdate())
-	t.lost = true
+	t.revoke()
 	return err
 }
 
@@ -43,7 +43,7 @@ func (t *Tenure) updateLease(ctx context.Context, unexpired bool, update mongo.P
 	defer cancel()
 	s, err := w.session()
 	if err != nil {
-		t.lost = true
+		t.revoke()
 		return setupError(LeaseLost, "cannot confirm lease operation", err)
 	}
 	defer s.EndSession(ctx)
@@ -54,7 +54,7 @@ func (t *Tenure) updateLease(ctx context.Context, unexpired bool, update mongo.P
 	result, err := w.store.db.Collection(leasesCollection).UpdateOne(mongo.NewSessionContext(ctx, s), filter, update, options.UpdateOne().SetCollation(binaryCollation()))
 	w.remember(s)
 	if err != nil {
-		t.lost = true
+		t.revoke()
 		return setupError(LeaseLost, "cannot confirm lease operation", err)
 	}
 	if result.MatchedCount != 1 {

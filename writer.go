@@ -30,10 +30,12 @@ type Writer struct {
 // Tenure is an immutable holder/fence pair with locally revocable authority.
 // A lost tenure cannot be reused, even if the same holder reacquires the lease.
 type Tenure struct {
-	writer *Writer
-	holder string
-	fence  int64
-	lost   bool // protected by writer.mu
+	writer        *Writer
+	holder        string
+	fence         int64
+	lost          bool               // protected by writer.mu
+	sourceRunning bool               // protected by writer.mu
+	sourceCancel  context.CancelFunc // protected by writer.mu
 }
 
 // LeaseSummary is the caller's cached observation, persisted on renewal.
@@ -163,6 +165,9 @@ func (w *Writer) Acquire(ctx context.Context, instanceID string) (*Tenure, error
 		return nil, err
 	}
 	tenure := &Tenure{writer: w, holder: instanceID, fence: lease.Lookup("fence").Int64()}
+	if w.current != nil {
+		w.current.revoke()
+	}
 	w.current = tenure
 	return tenure, nil
 }
@@ -203,10 +208,18 @@ func (t *Tenure) filter(unexpired bool) bson.D {
 	return f
 }
 func (t *Tenure) lostError() error {
-	t.lost = true
+	t.revoke()
 	return setupError(LeaseLost, "tenure no longer authorizes work", nil)
 }
 
 func (w *Writer) acquisitionFilter() bson.D {
 	return bson.D{{Key: "_id", Value: w.config.ViewName}, {Key: "schemaVersion", Value: int32(2)}, {Key: "configFingerprint", Value: w.config.Fingerprint()}, {Key: "broken", Value: false}, {Key: "$expr", Value: bson.D{{Key: "$or", Value: bson.A{bson.D{{Key: "$eq", Value: bson.A{"$holder", nil}}}, bson.D{{Key: "$lte", Value: bson.A{"$expiresAt", "$$NOW"}}}}}}}}
+}
+
+// revoke is called under writer.mu; cancellation wakes capacity and idle waits.
+func (t *Tenure) revoke() {
+	t.lost = true
+	if t.sourceCancel != nil {
+		t.sourceCancel()
+	}
 }

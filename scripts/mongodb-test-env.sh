@@ -4,7 +4,7 @@ set -euo pipefail
 
 prefix=mdbmv-ticket02
 image=mongo:8.0
-containers=("$prefix-rs" "$prefix-config" "$prefix-shard" "$prefix-mongos" "$prefix-standalone" "$prefix-old" "$prefix-directshard" "$prefix-auth")
+containers=("$prefix-rs" "$prefix-config" "$prefix-shard" "$prefix-lagshard" "$prefix-mongos" "$prefix-standalone" "$prefix-old" "$prefix-directshard" "$prefix-auth")
 
 if [[ ${1:-} == stop ]]; then
   for container in "${containers[@]}"; do
@@ -65,6 +65,13 @@ start_container "$prefix-mongos" --network "$prefix" -p 127.0.0.1:27181:27017 "$
   mongos --configdb cfg/mdbmv-ticket02-config:27017 --port 27017 --bind_ip_all --setParameter enableTestCommands=1
 docker exec "$prefix-mongos" mongosh --quiet --eval \
   'const r=db.adminCommand({addShard:"shard/mdbmv-ticket02-shard:27017"}); if (!r.ok) throw Error(EJSON.stringify(r))' >/dev/null
+
+# A second shard supports the physical pause/causal-bound integration scenario.
+start_container "$prefix-lagshard" --network "$prefix" "$image" \
+  --shardsvr --replSet lag --port 27017 --bind_ip_all --setParameter enableTestCommands=1
+init_rs "$prefix-lagshard" '{_id:"lag",members:[{_id:0,host:"mdbmv-ticket02-lagshard:27017"}]}'
+docker exec "$prefix-mongos" mongosh --quiet --eval \
+  'const r=db.adminCommand({addShard:"lag/mdbmv-ticket02-lagshard:27017"}); if (!r.ok) throw Error(EJSON.stringify(r))' >/dev/null
 
 start_container "$prefix-standalone" -p 127.0.0.1:27182:27017 "$image" --bind_ip_all
 start_container "$prefix-old" -p 127.0.0.1:27183:27017 mongo:7 --replSet old --bind_ip_all

@@ -43,11 +43,11 @@ func (t *Tenure) transaction(parent context.Context, work func(context.Context) 
 			return err
 		}
 		if ctx.Err() != nil || attempt+1 >= w.config.Options.FlushAttemptLimit {
-			t.lost = true
+			t.revoke()
 			return setupError(LeaseLost, "materialization commit outcome unresolved", err)
 		}
 		if delayErr := writerBackoff(ctx, w.config.Options, attempt); delayErr != nil {
-			t.lost = true
+			t.revoke()
 			return setupError(LeaseLost, "materialization commit outcome unresolved", err)
 		}
 	}

@@ -55,7 +55,7 @@ func (t *Tenure) applyBatch(ctx context.Context, ids []bson.RawValue) error {
 		err := t.applyAttempt(ctx, ids)
 		if errors.Is(err, errGuardExhausted) {
 			err = t.updateLease(ctx, true, counterBrokenUpdate())
-			t.lost = true
+			t.revoke()
 			if err != nil {
 				return err
 			}

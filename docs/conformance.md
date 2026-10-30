@@ -31,19 +31,19 @@ Status `not run` is not acceptance evidence. Unit-test mappings are added only a
 | FAN-03 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | FAN-04 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | FAN-05 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| BUF-01 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| BUF-02 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| SCHED-01 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| CAUSAL-01 | Pending later-ticket implementation; environments available, scenario not executed | not run |
+| BUF-01 | TestSourceBufferKeepsLaterGenerationAndCountsBothSlots; TestSourceLaterUpdateSurvivesDetachedSnapshot | source boundary passed; immutable detached generation and later same-ID work |
+| BUF-02 | TestSourceBufferCapacityOneWakesOnCheckpointAndCancellation; TestSourceCapacityOneProcessesPrefetchedBatchAndTypedIDs; TestSourceCancellationWakesFullBufferAndKeepsClientUsable; TestSourceReleaseStopsIdleReader | source boundary passed; capacity 1, driver batches 2..4, slot accounting and wake-up |
+| SCHED-01 | TestSourceSchedulingRespectsThrottleAndDebounceCeiling | unit/contract passed; continuous-event debounce ceiling and throttle beyond maxWait |
+| CAUSAL-01 | TestSourceDeliveredEventCausallyBoundsDelayedSnapshot; TestSourcePausedShardCannotCompleteCausalPrefix | source boundary passed; event bound on first guard, physical lookup shard pause through mongos, no early output/checkpoint |
 | CAUSAL-02 | TestWriterTransfersCausalChainAcrossSessions; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
 | LEASE-01 | TestWriterContendersAcquireOnlyOneTenure; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
 | LEASE-02 | TestWriterExpiredLeaseCannotStartTransaction; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
 | LEASE-03 | TestWriterDelayedGuardCannotWriteAfterTakeover; TestWriterGuardWriteConflictsWithAcquisition; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
 | LEASE-04 | TestWriterRenewReleaseAndStaleTenure; TestWriterDelayedGuardCannotWriteAfterTakeover; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
-| TX-01 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| TX-02 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| TX-03 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| ERR-01 | Pending later-ticket implementation; environments available, scenario not executed | not run |
+| TX-01 | TestSourceCrashAfterBatchRetainsPrefixForReplay; TestSourceAppliesEventsAndResumesFromDurablePrefix | source boundary passed; cancellation between batches preserves old token and replays safely |
+| TX-02 | TestWriterUncertainCommitRevokesTenure; TestSourceUncertainCheckpointCannotBeOvertaken | writer/source boundaries passed; actual commit with uncertain acknowledgement, no later work |
+| TX-03 | TestSourceCheckpointConditionalRecovery; TestSourceCompatibilityFailureKeepsSpecificError | source boundary passed; own commitId adoption, different revision/new generation reopen, missing record StateMismatch without recreation |
+| ERR-01 | TestSourceRetriesInfrastructureBeyondOneRound; TestSourceClassificationUsesLabelsAndStableCodes | source boundary passed; repeated server timeouts exceed retry round without dropping prefix/dead-lettering; failover remains ticket 09 |
 | ERR-02 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | ERR-03 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | ERR-04 | Pending later-ticket implementation; environments available, scenario not executed | not run |
@@ -55,7 +55,7 @@ Status `not run` is not acceptance evidence. Unit-test mappings are added only a
 | REF-06 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | REF-07 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | REF-08 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| DDL-01 | Pending later-ticket implementation; environments available, scenario not executed | not run |
+| DDL-01 | TestSourceNamespaceDropIsBrokenWithoutCheckpoint; TestSourceEventPolicyDoesNotAcknowledgeUnsafeEvents | source boundary passed; source drop broken with old token, unsafe event policy contract tests; lookup DDL remains ticket 05 |
 | HEALTH-01 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | HEALTH-02 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | HEALTH-03 | Pending later-ticket implementation; environments available, scenario not executed | not run |
@@ -157,3 +157,27 @@ infrastructure; the sharded-input test runs through mongos and intentionally
 skips its replica-set branch. [Independent review](reviews/ticket03.md):
 Standards 0 outstanding; Spec 0 outstanding. Implementation commits: `c2adfbe`,
 `7ab809c`; baseline `7428dc8`.
+
+## Ticket 04 verification scope
+
+The user confirmed a per-tenure source-processing seam. `RunSource` requires an
+already complete baseline and the caller's renewal/lifecycle policy. Tests
+establish only an empty-source baseline at a majority-acknowledged operation-time
+boundary; they do not implement or certify the refresh protocol in ticket 06.
+Lookup fan-out, cross-stream fairness and complete lifecycle remain tickets 05–08.
+
+Source integration runs on MongoDB 8.0.32 replica set and mongos, Go 1.27.3,
+Go driver v2.9.2. Fault tests use command-monitor barriers and real failCommand
+failpoints. Crash points use cancellation and replay after a committed
+intermediate batch. Checkpoint tests force a stale conditional request, then
+assert own-commit adoption, revision/generation reopening and missing-state
+failure. The unknown-checkpoint test executes the real commit but replaces its
+acknowledgement with repeated write-concern uncertainty; later work is rejected.
+
+The physical CAUSAL-01 test uses a second single-member shard. The source event
+is delivered before the lookup shard is suspended. The test checks that the
+transaction's first guard carries at least that event's `clusterTime`, then
+blocks a real lookup read, verifies the prefix remains uncommitted, unpauses,
+and checks convergence. This is not a failover or rolling-upgrade test. The
+replica-set branch intentionally skips; the mongos branch executes when
+`MDBMV_TEST_CAUSAL_LAG=1`. See [fixture instructions](test-environment.md).

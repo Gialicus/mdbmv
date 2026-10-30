@@ -9,7 +9,7 @@ tracks 8.0 patches; record `db.version()` with every acceptance run.
 | Fixture | Connection string |
 | --- | --- |
 | Single-node replica set | `mongodb://127.0.0.1:27180/?directConnection=true` |
-| Single-shard cluster through mongos | `mongodb://127.0.0.1:27181/` |
+| Two-shard cluster through mongos | `mongodb://127.0.0.1:27181/` |
 | Standalone (negative) | `mongodb://127.0.0.1:27182/` |
 | MongoDB 7 replica set (negative) | `mongodb://127.0.0.1:27183/?directConnection=true` |
 | Direct shard connection (negative) | `mongodb://127.0.0.1:27184/?directConnection=true` |
@@ -17,9 +17,9 @@ tracks 8.0 patches; record `db.version()` with every acceptance run.
 
 The replica set uses a direct connection because its advertised container-local
 address differs from the host port. It is not a direct connection to a shard.
-The sharded fixture has one config-server replica-set member and one shard
-replica-set member. It supports setup tests; it does not simulate failover,
-rolling upgrades or multiple shards. A separate replica set enables authentication
+The sharded fixture has one config-server replica-set member and two single-member shard replica sets. The second shard was added for
+ticket 04’s physical CAUSAL-01 pause test. It does not simulate elections or
+rolling upgrades. A separate replica set enables authentication
 and tests limited namespace grants; `root` / `fixture` are public local-only test
 credentials. Test commands are enabled for transaction failure injection.
 Ports bind only to host loopback. The negative-version fixture uses `mongo:7`.
@@ -36,6 +36,7 @@ its containers for inspection; use the same stop command to clean them up.
 Run the complete suite, including all integration fixtures:
 
 ```sh
+MDBMV_TEST_CAUSAL_LAG=1 \
 MDBMV_TEST_URIS='mongodb://127.0.0.1:27180/?directConnection=true,mongodb://127.0.0.1:27181/' \
 MDBMV_NEGATIVE_TEST_URIS='mongodb://127.0.0.1:27182/,mongodb://127.0.0.1:27183/?directConnection=true,mongodb://127.0.0.1:27184/?directConnection=true' \
 MDBMV_AUTH_TEST_URI='mongodb://root:fixture@127.0.0.1:27185/?directConnection=true&authSource=admin' \
@@ -55,3 +56,21 @@ The support allowlist certifies the implemented setup boundary only. See
 Cold-start verification: all dedicated containers/network were removed and
 successfully recreated from zero on 2026-10-29, including authenticated replica-set
 bootstrap. Cleanup was verified separately after the setup suite.
+
+## Physical causal-lag fixture
+
+`MDBMV_TEST_CAUSAL_LAG=1` enables
+`TestSourcePausedShardCannotCompleteCausalPrefix` through mongos. This test moves
+only its own lookup chunk to the shard opposite the database primary, waits for a
+source event, and uses `docker pause` on that lookup shard. It asserts an event
+causal bound on the first guard and no output/checkpoint while a lookup read
+cannot complete, then unpauses and checks convergence. Source and owned state
+remain on the other shard. The test always registers bounded unpause cleanup;
+run it only against the dedicated containers created by this script, with Docker
+socket access. Its replica-set branch intentionally skips. Without the flag,
+this physical scenario explicitly skips and is not acceptance evidence.
+
+If the test process is killed without running cleanup, run `docker unpause` for
+the paused dedicated `mdbmv-ticket02-shard` or `mdbmv-ticket02-lagshard` before
+reusing the fixture, or stop/recreate the dedicated fixtures. Do not run another
+suite concurrently during server fault injection or shard suspension.

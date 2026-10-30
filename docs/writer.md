@@ -80,8 +80,9 @@ server lifetime limit, and fencing remains the safety mechanism. Reacquisition
 requires a new fence before replay.
 
 The caller must own the current lifecycle phase/epoch reservation, cancel old
-readers/work after loss, and arrange renewal/retry scheduling. Those orchestration
-pieces, stream checkpoints, full refresh, document-failure isolation/dead-letter
+readers/work after loss, and arrange renewal/retry scheduling. Source streams and checkpoints are now available through
+[`RunSource`](source.md). The remaining orchestration
+pieces, full refresh, document-failure isolation/dead-letter
 creation, and automatic lifecycle/health are later tickets. A direct `Apply`
 performs no checkpoint and cannot establish that a full view is ready.
 

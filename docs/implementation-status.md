@@ -5,14 +5,16 @@ Contract: [specification revision 2](../spec.md).
 Configuration validation and canonical fingerprints (ticket 01) are implemented.
 Ticket 02 is resolved and adds the public `Setup(ctx, database, configs)` API for deployment and
 namespace preflight, required indexes, durable compatibility checks, and atomic
-initialization. It does not start workers or materialize documents. Tickets
-03–09 remain pending; full engine conformance is not claimed.
+initialization. It does not start workers or materialize documents. Ticket 03 is
+resolved with fenced leases and current-state materialization. Ticket 04 adds
+source processing and prefix checkpoints; see [source scope](source.md). Tickets
+05–09 remain pending; full engine conformance is not claimed.
 
 ## Verified environment
 
 - Go `go1.27.3 darwin/arm64`, driver `go.mongodb.org/mongo-driver/v2 v2.9.2`.
 - MongoDB **8.0.32**: single-node replica set, authenticated replica set,
-  and single-shard cluster through mongos.
+  and a cluster through mongos (two shards since ticket 04).
 - Negative fixtures: standalone, MongoDB 7 replica set, direct shard connection.
 - Reproducible lifecycle: `bash scripts/mongodb-test-env.sh start|stop`.
 - Git branch `implement/mdbmv-go`; baseline before ticket 02 implementation is

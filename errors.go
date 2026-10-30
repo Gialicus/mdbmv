@@ -26,7 +26,12 @@ func (e *Error) Unwrap() error     { return e.Cause }
 func invalid(message string) error { return &Error{Code: InvalidConfig, Message: message} }
 
 const (
-	NotLeader  ErrorCode = "NotLeader"
-	LeaseLost  ErrorCode = "LeaseLost"
-	BrokenView ErrorCode = "BrokenView"
+	NotLeader                ErrorCode = "NotLeader"
+	LeaseLost                ErrorCode = "LeaseLost"
+	BrokenView               ErrorCode = "BrokenView"
+	RefreshRequired          ErrorCode = "RefreshRequired"
+	SourceAlreadyRunning     ErrorCode = "SourceAlreadyRunning"
+	ObservedNamespaceChanged ErrorCode = "ObservedNamespaceChanged"
+	MalformedChangeEvent     ErrorCode = "MalformedChangeEvent"
+	UnsupportedChangeEvent   ErrorCode = "UnsupportedChangeEvent"
 )
