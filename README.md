@@ -10,7 +10,8 @@ Ticket status and test evidence, rather than this plan, determine completion.
 ## Current scope
 
 Implemented slices cover configuration validation, canonical fingerprints, and
-database setup. This package does not yet materialize views.
+database setup, fenced leases, and manually driven transactional materialization.
+Automatic streams, full refresh, and engine lifecycle are not yet implemented.
 
 ```go
 configs, err := mdbmv.ParseConfigs([]byte(`[
@@ -32,6 +33,10 @@ set, performs read-only preflight, creates compatible missing structures, and
 initializes each view atomically. It launches no processing tasks and leaves
 the caller’s client open. See [setup](docs/setup.md) for the API, permissions,
 compatibility policy, and limits.
+
+The [fenced writer API](docs/writer.md) acquires renewable leases and applies
+bounded current-state batches with lossless BSON IDs and causal ordering. It
+launches no background tasks; callers currently drive renewal and batches.
 
 The complete engine contract requires MongoDB 8.0, a replica set or mongos,
 exclusive ownership of output/internal collections, renewable fenced leases,

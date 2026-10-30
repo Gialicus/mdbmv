@@ -1,5 +1,5 @@
 {
-  "status": "development-setup-tested",
+  "status": "development-setup-and-writer-tested",
   "specificationRevision": 2,
   "targetedServerFamilies": [
     "8.0"
@@ -25,16 +25,16 @@
     {
       "serverVersion": "8.0.32",
       "topology": "replicaSet",
-      "scope": "ticket02 setup; single node; authenticated and unauthenticated"
+      "scope": "ticket02 setup; single node; authenticated and unauthenticated; ticket03 writer (unauthenticated)"
     },
     {
       "serverVersion": "8.0.32",
       "topology": "shardedThroughMongos",
-      "scope": "ticket02 setup; single shard and config member"
+      "scope": "ticket02 setup; single shard and config member; ticket03 writer with unsharded and ranged-_id sharded inputs"
     }
   ],
   "runtimeReleaseAllowlist": [
     "8.0"
   ],
-  "notes": "Runtime allowlist applies to the implemented Setup API. Setup is tested on MongoDB 8.0.32 in both topologies. This is not certification of the full engine: materialization, fencing, causal reads, streaming, failover and rolling patch acceptance remain pending in tickets 03\u201309. Future families require explicit testing; startup performs no external lifecycle lookup."
+  "notes": "Runtime allowlist covers Setup and the manually driven fenced Writer API on MongoDB 8.0.32. This is not full-engine certification: streams, refresh, lifecycle, failover, rolling patches and remaining scenarios require tickets 04\u201309. Future families require explicit testing; startup performs no external lifecycle lookup."
 }

@@ -1,0 +1,57 @@
+package mdbmv
+
+import (
+	"context"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+// Renew extends an unexpired tenure using server time. Any unconfirmed result
+// revokes local authority; a later successful server write cannot restore it.
+func (t *Tenure) Renew(ctx context.Context, summary LeaseSummary) error {
+	w := t.writer
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if t.lost {
+		return t.lostError()
+	}
+	set := bson.D{{Key: "expiresAt", Value: w.expiry()}, {Key: "lastHeartbeatAt", Value: "$$NOW"}, {Key: "updatedAt", Value: "$$NOW"}, {Key: "holderReady", Value: summary.Ready}, {Key: "workPending", Value: summary.WorkPending}, {Key: "progressExpected", Value: summary.ProgressExpected}}
+	return t.updateLease(ctx, true, mongo.Pipeline{bson.D{{Key: "$set", Value: set}}})
+}
+
+// Release relinquishes only this holder/fence. It preserves recovery state.
+func (t *Tenure) Release(ctx context.Context) error {
+	w := t.writer
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if t.lost {
+		return t.lostError()
+	}
+	err := t.updateLease(ctx, false, mongo.Pipeline{bson.D{{Key: "$set", Value: bson.D{{Key: "holder", Value: nil}, {Key: "expiresAt", Value: bson.DateTime(0)}, {Key: "holderReady", Value: false}, {Key: "updatedAt", Value: "$$NOW"}}}}})
+	t.lost = true
+	return err
+}
+
+func (t *Tenure) updateLease(ctx context.Context, unexpired bool, update mongo.Pipeline) error {
+	w := t.writer
+	ctx, cancel := context.WithTimeout(ctx, w.store.timeout)
+	defer cancel()
+	s, err := w.session()
+	if err != nil {
+		t.lost = true
+		return setupError(LeaseLost, "cannot confirm lease operation", err)
+	}
+	defer s.EndSession(ctx)
+	result, err := w.store.db.Collection(leasesCollection).UpdateOne(mongo.NewSessionContext(ctx, s), t.filter(unexpired), update, options.UpdateOne().SetCollation(binaryCollation()))
+	w.remember(s)
+	if err != nil {
+		t.lost = true
+		return setupError(LeaseLost, "cannot confirm lease operation", err)
+	}
+	if result.MatchedCount != 1 {
+		return t.lostError()
+	}
+	return nil
+}

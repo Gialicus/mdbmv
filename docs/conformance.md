@@ -1,6 +1,6 @@
 # Conformance report
 
-Specification revision: 2. Go: 1.27.3 darwin/arm64. MongoDB setup: server 8.0.32, Go driver v2.9.2; replica set and mongos.
+Specification revision: 2. Go: 1.27.3 darwin/arm64. MongoDB setup/writer: server 8.0.32, Go driver v2.9.2; replica set and mongos.
 
 Status `not run` is not acceptance evidence. Unit-test mappings are added only after verification.
 
@@ -17,15 +17,15 @@ Status `not run` is not acceptance evidence. Unit-test mappings are added only a
 | IDX-02 | TestSetupRejectsIndexConflictsWithoutRepair; MongoDB 8.0.32 replica set and mongos unless fixture-specific | setup integration passed; conflicting name/keys/options/collation left unchanged |
 | INIT-01 | TestSetupConcurrentInitializersAdoptOnlyCompatibleState; TestSetupFailureRollsBackAllInitialRecords; MongoDB 8.0.32 replica set and mongos unless fixture-specific | setup integration passed; 8 concurrent initializers, injected failure after inserts rolls back entire record set |
 | INIT-02 | TestSetupConcurrentInitializersAdoptOnlyCompatibleState; MongoDB 8.0.32 replica set and mongos unless fixture-specific | setup integration passed; incompatible group rejected, winning state preserved |
-| BSON-01 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| BSON-02 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| BSON-03 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| PROJ-01 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| PROJ-02 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| PROJ-03 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| PROJ-04 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| PROJ-05 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| PROJ-06 | Pending later-ticket implementation; environments available, scenario not executed | not run |
+| BSON-01 | TestWriterPreservesBSONValuesAndCurrentIDRepresentation; TestWriterUsesNativeLookupSemanticsAndOriginalPaths; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
+| BSON-02 | TestWriterPreservesBSONValuesAndCurrentIDRepresentation; TestWriterProjectsBaselineAndDeletesAbsentSource; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
+| BSON-03 | TestWriterPreservesBSONValuesAndCurrentIDRepresentation; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
+| PROJ-01 | TestWriterProjectsBaselineAndDeletesAbsentSource; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
+| PROJ-02 | TestWriterUsesNativeLookupSemanticsAndOriginalPaths; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
+| PROJ-03 | TestWriterUsesNativeLookupSemanticsAndOriginalPaths; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
+| PROJ-04 | TestWriterUsesNativeLookupSemanticsAndOriginalPaths; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
+| PROJ-05 | TestWriterUsesNativeLookupSemanticsAndOriginalPaths; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
+| PROJ-06 | TestWriterPreservesBSONValuesAndCurrentIDRepresentation; TestWriterProjectsBaselineAndDeletesAbsentSource; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
 | FAN-01 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | FAN-02 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | FAN-03 | Pending later-ticket implementation; environments available, scenario not executed | not run |
@@ -35,11 +35,11 @@ Status `not run` is not acceptance evidence. Unit-test mappings are added only a
 | BUF-02 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | SCHED-01 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | CAUSAL-01 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| CAUSAL-02 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| LEASE-01 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| LEASE-02 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| LEASE-03 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| LEASE-04 | Pending later-ticket implementation; environments available, scenario not executed | not run |
+| CAUSAL-02 | TestWriterTransfersCausalChainAcrossSessions; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
+| LEASE-01 | TestWriterContendersAcquireOnlyOneTenure; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
+| LEASE-02 | TestWriterExpiredLeaseCannotStartTransaction; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
+| LEASE-03 | TestWriterDelayedGuardCannotWriteAfterTakeover; TestWriterGuardWriteConflictsWithAcquisition; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
+| LEASE-04 | TestWriterRenewReleaseAndStaleTenure; TestWriterDelayedGuardCannotWriteAfterTakeover; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
 | TX-01 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | TX-02 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | TX-03 | Pending later-ticket implementation; environments available, scenario not executed | not run |
@@ -84,9 +84,10 @@ per-command transaction write concern on monitored driver commands.
 metadata error and checks canceled setup. Setup opens no streams or engine tasks.
 
 These are setup-boundary results, not public lifecycle or full-engine acceptance.
-Causal transaction chaining, fencing, stream tokens, complete refresh, failover,
-and rolling patches remain unimplemented and unverified. The manifest's 8.0
-allowlist applies to `Setup` only. Integration commands and cleanup are in
+Ticket 03 adds causal transaction chaining and fencing at the manually driven
+writer boundary. Stream tokens, complete refresh, automatic lifecycle, failover
+and rolling patches remain unimplemented/unverified. The manifest's 8.0
+allowlist covers setup and the writer boundary only. Integration commands and cleanup are in
 [test-environment.md](test-environment.md).
 
 ## Final ticket 02 verification
@@ -103,3 +104,38 @@ Independent [Standards and Spec reviews](reviews/ticket02.md) have zero unresolv
 findings after regression tests and corrections. The setup support manifest
 records the tested 8.0.32 deployments and driver v2.9.2. This does not extend
 acceptance to the later-ticket scenarios marked `not run` above.
+
+## Ticket 03 verification scope
+
+Tests above exercise the confirmed `NewWriter` / `Acquire` / tenure
+`Apply`, `Renew`, `Release` boundary, with no engine background workers.
+`TestWriterProjectsShardedSourceAndLookupThroughMongos` additionally passes with
+both inputs actually sharded on ranged `_id`; its replica-set branch intentionally
+skips. This does not certify multi-shard/failover/rolling-patch workloads.
+
+`TestWriterRollsBackOutputAndDeadLetterResolutionTogether` injects a failure after
+output insertion and before resolution: neither partial output nor a guard
+increment/resolution survives. Equivalent numeric IDs resolve failures across
+origins. `TestWriterAvoidsIntermediateDocumentAmplification` uses 9 MiB unused
+fields on both source and lookup. `TestWriterReducesBatchWhenServerLimitRejectsTransaction`
+forces BSON size rejection and verifies two smaller committed transactions.
+`TestWriterCounterExhaustionFailsClosed` verifies durable CounterExhausted for
+both fence and guardSeq, retaining the maximum Int64 value.
+
+Fencing tests use command-monitor barriers before the old guard and after its
+lease write. They verify that a delayed guard fails after takeover and that an
+already guarded transaction conflicts with acquisition until settled. An admitted
+transaction may finish after expiry before takeover, as §7.2 permits.
+
+`TestWriterUncertainCommitRevokesTenure` injects write-concern uncertainty after
+actual commit: unresolved acknowledgement revokes the tenure and rejects later
+batches/renewal. `TestWriterRenewalFailureRevokesTenure` verifies the same local
+revocation after renewal failure. Checkpoint ambiguity/replay remains ticket 04;
+dead-letter creation/isolation and full broken-state handling remain ticket 07.
+`TestWriterRechecksCompatibilityWithoutModifyingActiveHolder` covers mismatched
+configuration and changed input UUIDs at acquisition.
+
+The materialization causal test monitors `afterClusterTime` on the first guard
+of each transaction and compares it with acquisition, required source/lookup
+operation times, and prior commits across session replacement. It is not a
+lagging-replica or failover test (CAUSAL-01 and DEPLOY-01 remain pending).

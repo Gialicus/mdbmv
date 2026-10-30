@@ -24,3 +24,9 @@ type Error struct {
 func (e *Error) Error() string     { return string(e.Code) + ": " + e.Message }
 func (e *Error) Unwrap() error     { return e.Cause }
 func invalid(message string) error { return &Error{Code: InvalidConfig, Message: message} }
+
+const (
+	NotLeader  ErrorCode = "NotLeader"
+	LeaseLost  ErrorCode = "LeaseLost"
+	BrokenView ErrorCode = "BrokenView"
+)

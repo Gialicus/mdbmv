@@ -1,7 +1,8 @@
 # MongoDB Go driver capability mapping
 
 Research date: 2026-10-29. Contract: [specification revision 2](../spec.md).
-Status: setup capabilities are implemented and exercised on driver v2.9.2 with MongoDB 8.0.32 replica set and mongos. Future materialization/streaming capabilities below remain implementation guidance. [Setup API and tested mappings](setup.md).
+Status: setup capabilities are implemented and exercised on driver v2.9.2 with MongoDB 8.0.32 replica set and mongos. Ticket 03 also exercises fenced batch materialization and causal session transfer;
+[writer API and limits](writer.md). Streaming capabilities remain implementation guidance. [Setup API and tested mappings](setup.md).
 
 ## Version selection and support policy
 
@@ -27,7 +28,7 @@ BSON APIs and type contracts are documented in the [versioned BSON package](http
 
 ## Causal lower bound: implementation evidence and required proof
 
-Advancing operation time alone would be insufficient if the first transaction statement omitted `afterClusterTime`. In the pinned source, `Operation.addReadConcern` uses the transaction's read concern on transaction start and adds session operation time as `afterClusterTime` for a causally consistent session. This includes a transaction whose first statement is the lease-guard write. This source inspection supports the proposed mapping; command-monitor assertions and CAUSAL-01/02 against real deployments must still prove the wire command and resulting behavior. Do not use the session option for snapshot *sessions*, which is distinct from transaction snapshot read concern. [Pinned operation implementation](https://raw.githubusercontent.com/mongodb/mongo-go-driver/v2.9.2/x/mongo/driver/operation.go).
+Advancing operation time alone would be insufficient if the first transaction statement omitted `afterClusterTime`. In the pinned source, `Operation.addReadConcern` uses the transaction's read concern on transaction start and adds session operation time as `afterClusterTime` for a causally consistent session. This includes a transaction whose first statement is the lease-guard write. This source inspection supports the proposed mapping; `TestWriterTransfersCausalChainAcrossSessions` now verifies the first guard's wire read concern and current-state results on both deployments (CAUSAL-02 at the writer boundary). CAUSAL-01 under replica lag remains pending. Do not use the session option for snapshot *sessions*, which is distinct from transaction snapshot read concern. [Pinned operation implementation](https://raw.githubusercontent.com/mongodb/mongo-go-driver/v2.9.2/x/mongo/driver/operation.go).
 
 Use explicit commit retries for `UnknownTransactionCommitResult`, retaining the same session/transaction and blocking later view transactions. On exhausted resolution budget, invalidate the tenure and reacquire before replay. `WithTransaction` owns retries and can rerun its callback; it is not a substitute for the engine's retry-round and tenure-loss protocol. [Pinned session implementation](https://raw.githubusercontent.com/mongodb/mongo-go-driver/v2.9.2/mongo/session.go).
 
@@ -54,8 +55,8 @@ MongoDB 8.0 documents `$lookup` inside transactions targeting sharded collection
 No normative contradiction was established by this review. The following are unresolved implementation/verification obligations:
 
 - Metadata and permission preflight must prove the exact collection profile without writes, including encryption and shard keys. Limited database CRUD privileges alone are insufficient.
-- Unknown commit resolution must block later transactions even after a context timeout; local cancellation does not prove the server aborted.
-- BSON-preserving projection needs missing detection via `$type`, rather than `$ifNull` that also transforms undefined; intermediate amplification must be reduced before classifying a final document as too large.
+- The writer serializes commit resolution and locally revokes an unresolved tenure; its injected lost-acknowledgement test passes. Checkpoint commitId reconciliation remains ticket 04. Local cancellation does not prove server abortion.
+- Writer projection uses `$type` missing detection and separate projected lookups in one snapshot; BSON undefined and 9 MiB unused source/foreign fields are covered. Singleton failures are returned for ticket 07 isolation.
 - Full-refresh scan cursor behavior under concurrent modifications, sharded transactions and lease-write conflicts requires synchronized real-server tests.
-- The manifest records 8.0 setup evidence in both topologies. A conforming full-engine release still requires the remaining scenario matrix, including failover and rolling patches.
+- The manifest records 8.0 setup and writer evidence in both topologies. A conforming full-engine release still requires the remaining scenario matrix, including failover and rolling patches.
 - Earlier sandboxed attempts failed at Go proxy DNS, Docker socket access and Git initialization. A later retry with sandbox escalation succeeded for all three. The environment is now reproducible via `scripts/mongodb-test-env.sh`; setup evidence is recorded separately from pending full-engine acceptance.
