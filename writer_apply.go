@@ -21,6 +21,9 @@ func (t *Tenure) Apply(ctx context.Context, ids []bson.RawValue, required bson.T
 	w := t.writer
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.brokenCause != nil {
+		return w.brokenError()
+	}
 	if t.lost {
 		return t.lostError()
 	}
@@ -99,55 +102,21 @@ func hasLabel(err error, label string) bool {
 
 func (t *Tenure) applyAttempt(parent context.Context, ids []bson.RawValue) error {
 	w := t.writer
-	ctx, cancel := context.WithTimeout(parent, w.store.timeout)
-	defer cancel()
-	s, err := w.session()
-	if err != nil {
-		return err
-	}
-	defer s.EndSession(ctx)
-	if err = s.StartTransaction(transactionOptions()); err != nil {
-		return err
-	}
-	defer func() {
-		// Cancellation of the work context does not cancel cleanup.
-		cleanup, done := context.WithTimeout(context.Background(), w.store.timeout)
-		defer done()
-		_ = s.AbortTransaction(cleanup)
-		w.remember(s)
-	}()
-	sc := mongo.NewSessionContext(ctx, s)
-	if err = t.guard(sc); err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if err = w.materialize(sc, id); err != nil {
+	return t.transaction(parent, func(ctx context.Context) error {
+		for _, id := range ids {
+			if err := w.materialize(ctx, id); err != nil {
+				return err
+			}
+		}
+		result, err := w.store.db.Collection(leasesCollection).UpdateOne(ctx, t.filter(false), mongo.Pipeline{bson.D{{Key: "$set", Value: bson.D{{Key: "lastProgressAt", Value: "$$NOW"}, {Key: "updatedAt", Value: "$$NOW"}}}}}, options.UpdateOne().SetCollation(binaryCollation()))
+		if err != nil {
 			return err
 		}
-	}
-	if _, err = w.store.db.Collection(leasesCollection).UpdateOne(sc, t.filter(false), mongo.Pipeline{bson.D{{Key: "$set", Value: bson.D{{Key: "lastProgressAt", Value: "$$NOW"}, {Key: "updatedAt", Value: "$$NOW"}}}}}, options.UpdateOne().SetCollation(binaryCollation())); err != nil {
-		return err
-	}
-	// Commit is retried on this exact session/transaction. No later writer can
-	// overtake it because the per-view coordinator remains held.
-	for attempt := int64(0); ; attempt++ {
-		err = s.CommitTransaction(sc)
-		if err == nil {
-			return nil
+		if result.MatchedCount != 1 {
+			return t.lostError()
 		}
-		uncertain := hasLabel(err, "UnknownTransactionCommitResult") || mongo.IsNetworkError(err) || mongo.IsTimeout(err) || ctx.Err() != nil
-		if !uncertain {
-			return err
-		}
-		if ctx.Err() != nil || attempt+1 >= w.config.Options.FlushAttemptLimit {
-			t.lost = true
-			return setupError(LeaseLost, "materialization commit outcome unresolved", err)
-		}
-		if delayErr := writerBackoff(ctx, w.config.Options, attempt); delayErr != nil {
-			t.lost = true
-			return setupError(LeaseLost, "materialization commit outcome unresolved", err)
-		}
-	}
+		return nil
+	})
 }
 
 func (t *Tenure) guard(ctx context.Context) error {
@@ -176,7 +145,7 @@ func (t *Tenure) guard(ctx context.Context) error {
 var errGuardExhausted = errors.New("guard sequence exhausted")
 
 func counterBrokenUpdate() mongo.Pipeline {
-	return mongo.Pipeline{bson.D{{Key: "$set", Value: bson.D{{Key: "broken", Value: true}, {Key: "brokenReason", Value: literal("CounterExhausted")}, {Key: "holderReady", Value: false}, {Key: "updatedAt", Value: "$$NOW"}}}}}
+	return mongo.Pipeline{bson.D{{Key: "$set", Value: bson.D{{Key: "broken", Value: true}, {Key: "brokenReason", Value: literal("CounterExhausted")}, {Key: "holderReady", Value: false}, {Key: "needsRefresh", Value: true}, {Key: "updatedAt", Value: "$$NOW"}}}}}
 }
 
 func batchLimitError(err error) bool {

@@ -227,10 +227,9 @@ func TestWriterDelayedGuardCannotWriteAfterTakeover(t *testing.T) {
 	}
 }
 
-func configureWriterFailure(t *testing.T, ctx context.Context, db *mongo.Database, command string, mode any, code int32, labels bson.A) {
+func configureWriterFailure(t *testing.T, ctx context.Context, db *mongo.Database, mode any, data bson.D) {
 	t.Helper()
 	admin := db.Client().Database("admin")
-	data := bson.D{{Key: "failCommands", Value: bson.A{command}}, {Key: "errorCode", Value: code}, {Key: "errorLabels", Value: labels}}
 	if err := admin.RunCommand(ctx, bson.D{{Key: "configureFailPoint", Value: "failCommand"}, {Key: "mode", Value: mode}, {Key: "data", Value: data}}).Err(); err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +258,7 @@ func TestWriterRollsBackOutputAndDeadLetterResolutionTogether(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			configureWriterFailure(t, ctx, db, "update", bson.D{{Key: "skip", Value: 1}}, 2, bson.A{})
+			configureWriterFailure(t, ctx, db, bson.D{{Key: "skip", Value: 1}}, bson.D{{Key: "failCommands", Value: bson.A{"update"}}, {Key: "errorCode", Value: int32(2)}, {Key: "errorLabels", Value: bson.A{}}})
 			if err := tenure.Apply(ctx, []bson.RawValue{rawID(t, 1)}, bson.Timestamp{}); err == nil {
 				t.Fatal("expected injected resolution failure")
 			}
@@ -364,7 +363,7 @@ func TestWriterReducesBatchWhenServerLimitRejectsTransaction(t *testing.T) {
 				t.Fatal(err)
 			}
 			tenure := acquireTestTenure(t, ctx, newTestWriter(t, db, orderConfig()[0]), "batch")
-			configureWriterFailure(t, ctx, db, "aggregate", bson.D{{Key: "times", Value: 1}}, 10334, bson.A{})
+			configureWriterFailure(t, ctx, db, bson.D{{Key: "times", Value: 1}}, bson.D{{Key: "failCommands", Value: bson.A{"aggregate"}}, {Key: "errorCode", Value: int32(10334)}, {Key: "errorLabels", Value: bson.A{}}})
 			if err := tenure.Apply(ctx, []bson.RawValue{rawID(t, 1), rawID(t, 2)}, bson.Timestamp{}); err != nil {
 				t.Fatal(err)
 			}
@@ -387,13 +386,9 @@ func TestWriterUncertainCommitRevokesTenure(t *testing.T) {
 				t.Fatal(err)
 			}
 			tenure := acquireTestTenure(t, ctx, newTestWriter(t, db, config), "uncertain")
-			configureWriterFailure(t, ctx, db, "commitTransaction", bson.D{{Key: "times", Value: 100}}, 2, bson.A{"UnknownTransactionCommitResult"})
 			// Execute the real commit but replace its acknowledgement with uncertainty.
-			// A pre-execution failure would deliberately leave a server transaction
-			// pending until its lifetime limit, making fixture cleanup wait on its lock.
-			if err := db.Client().Database("admin").RunCommand(ctx, bson.D{{Key: "configureFailPoint", Value: "failCommand"}, {Key: "mode", Value: bson.D{{Key: "times", Value: 100}}}, {Key: "data", Value: bson.D{{Key: "failCommands", Value: bson.A{"commitTransaction"}}, {Key: "writeConcernError", Value: bson.D{{Key: "code", Value: 64}, {Key: "errmsg", Value: "injected uncertain acknowledgement"}}}, {Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}}}}).Err(); err != nil {
-				t.Fatal(err)
-			}
+			// Configuring the actual fault once also registers bounded fixture cleanup.
+			configureWriterFailure(t, ctx, db, bson.D{{Key: "times", Value: 100}}, bson.D{{Key: "failCommands", Value: bson.A{"commitTransaction"}}, {Key: "writeConcernError", Value: bson.D{{Key: "code", Value: 64}, {Key: "errmsg", Value: "injected uncertain acknowledgement"}}}, {Key: "errorLabels", Value: bson.A{"UnknownTransactionCommitResult"}}})
 			err := tenure.Apply(ctx, []bson.RawValue{rawID(t, 1)}, bson.Timestamp{})
 			requireCode(t, err, mdbmv.LeaseLost)
 			requireCode(t, tenure.Apply(ctx, []bson.RawValue{rawID(t, 1)}, bson.Timestamp{}), mdbmv.LeaseLost)
@@ -411,7 +406,7 @@ func TestWriterRenewalFailureRevokesTenure(t *testing.T) {
 				t.Fatal(err)
 			}
 			tenure := acquireTestTenure(t, ctx, newTestWriter(t, db, orderConfig()[0]), "renew-failure")
-			configureWriterFailure(t, ctx, db, "update", bson.D{{Key: "times", Value: 1}}, 2, bson.A{})
+			configureWriterFailure(t, ctx, db, bson.D{{Key: "times", Value: 1}}, bson.D{{Key: "failCommands", Value: bson.A{"update"}}, {Key: "errorCode", Value: int32(2)}, {Key: "errorLabels", Value: bson.A{}}})
 			requireCode(t, tenure.Renew(ctx, mdbmv.LeaseSummary{}), mdbmv.LeaseLost)
 			requireCode(t, tenure.Apply(ctx, []bson.RawValue{rawID(t, 1)}, bson.Timestamp{}), mdbmv.LeaseLost)
 		})
@@ -448,6 +443,47 @@ func TestWriterRechecksCompatibilityWithoutModifyingActiveHolder(t *testing.T) {
 			requireCode(t, err, mdbmv.StateMismatch)
 			if got := readLease(t, ctx, db); !bytes.Equal(before, got) {
 				t.Fatal("UUID mismatch changed active holder")
+			}
+		})
+	}
+}
+
+func TestWriterDetectedUUIDMismatchStopsExistingTenure(t *testing.T) {
+	for _, uri := range integrationURIs(t) {
+		t.Run(uri, func(t *testing.T) {
+			for _, persistFailure := range []bool{false, true} {
+				t.Run(fmt.Sprintf("persistenceFailure=%v", persistFailure), func(t *testing.T) {
+					db, ctx := setupFixture(t, uri, nil)
+					if err := mdbmv.Setup(ctx, db, orderConfig()); err != nil {
+						t.Fatal(err)
+					}
+					writer := newTestWriter(t, db, orderConfig()[0])
+					tenure := acquireTestTenure(t, ctx, writer, "same-writer")
+					if err := db.Collection("orders").Drop(ctx); err != nil {
+						t.Fatal(err)
+					}
+					if err := db.CreateCollection(ctx, "orders"); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := db.Collection("orders").InsertOne(ctx, bson.D{{Key: "_id", Value: 1}, {Key: "status", Value: "replacement"}}); err != nil {
+						t.Fatal(err)
+					}
+					if persistFailure {
+						configureWriterFailure(t, ctx, db, bson.D{{Key: "times", Value: 1}}, bson.D{{Key: "failCommands", Value: bson.A{"update"}}, {Key: "errorCode", Value: 2}, {Key: "errorLabels", Value: bson.A{}}})
+					}
+					_, err := writer.Acquire(ctx, "same-writer")
+					requireCode(t, err, mdbmv.StateMismatch)
+					if err := tenure.Apply(ctx, []bson.RawValue{rawID(t, 1)}, bson.Timestamp{}); err == nil {
+						t.Fatal("known UUID mismatch allowed output mutation")
+					}
+					assertBSON(t, readLease(t, ctx, db).Lookup("broken"), !persistFailure)
+					requireCode(t, tenure.Apply(ctx, []bson.RawValue{rawID(t, 1)}, bson.Timestamp{}), mdbmv.BrokenView)
+					_, err = writer.Acquire(ctx, "same-writer")
+					requireCode(t, err, mdbmv.BrokenView)
+					if count, err := db.Collection("orders_mv").CountDocuments(ctx, bson.D{}); err != nil || count != 0 {
+						t.Fatalf("replacement namespace materialized: %d/%v", count, err)
+					}
+				})
 			}
 		})
 	}

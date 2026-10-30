@@ -406,3 +406,33 @@ func TestWriterProjectsShardedSourceAndLookupThroughMongos(t *testing.T) {
 		})
 	}
 }
+
+func TestWriterJoinsThroughEmbeddedSourceID(t *testing.T) {
+	for _, uri := range integrationURIs(t) {
+		t.Run(uri, func(t *testing.T) {
+			db, ctx := setupFixture(t, uri, nil)
+			if err := db.CreateCollection(ctx, "customers"); err != nil {
+				t.Fatal(err)
+			}
+			id := bson.D{{Key: "customer", Value: int32(7)}, {Key: "order", Value: int32(1)}}
+			if _, err := db.Collection("orders").InsertOne(ctx, bson.D{{Key: "_id", Value: id}, {Key: "status", Value: "embedded"}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Collection("customers").InsertOne(ctx, bson.D{{Key: "_id", Value: 7}, {Key: "name", Value: "Ada"}}); err != nil {
+				t.Fatal(err)
+			}
+			config := orderConfig()[0]
+			config.Lookups = []mdbmv.Lookup{{Collection: "customers", LocalField: "_id.customer", As: "customer", Fields: []string{"name"}}}
+			if err := mdbmv.Setup(ctx, db, []mdbmv.Config{config}); err != nil {
+				t.Fatal(err)
+			}
+			tenure := acquireTestTenure(t, ctx, newTestWriter(t, db, config), "embedded")
+			if err := tenure.Apply(ctx, []bson.RawValue{rawID(t, id)}, bson.Timestamp{}); err != nil {
+				t.Fatal(err)
+			}
+			out := readOutput(t, ctx, db, id)
+			assertBSON(t, out.Lookup("_id"), id)
+			assertBSON(t, out.Lookup("customer", "name"), "Ada")
+		})
+	}
+}

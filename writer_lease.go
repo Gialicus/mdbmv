@@ -14,6 +14,9 @@ func (t *Tenure) Renew(ctx context.Context, summary LeaseSummary) error {
 	w := t.writer
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.brokenCause != nil {
+		return w.brokenError()
+	}
 	if t.lost {
 		return t.lostError()
 	}
@@ -29,7 +32,7 @@ func (t *Tenure) Release(ctx context.Context) error {
 	if t.lost {
 		return t.lostError()
 	}
-	err := t.updateLease(ctx, false, mongo.Pipeline{bson.D{{Key: "$set", Value: bson.D{{Key: "holder", Value: nil}, {Key: "expiresAt", Value: bson.DateTime(0)}, {Key: "holderReady", Value: false}, {Key: "updatedAt", Value: "$$NOW"}}}}})
+	err := t.updateLease(ctx, false, releaseUpdate())
 	t.lost = true
 	return err
 }
@@ -44,7 +47,11 @@ func (t *Tenure) updateLease(ctx context.Context, unexpired bool, update mongo.P
 		return setupError(LeaseLost, "cannot confirm lease operation", err)
 	}
 	defer s.EndSession(ctx)
-	result, err := w.store.db.Collection(leasesCollection).UpdateOne(mongo.NewSessionContext(ctx, s), t.filter(unexpired), update, options.UpdateOne().SetCollation(binaryCollation()))
+	filter := t.filter(unexpired)
+	if !unexpired {
+		filter = bson.D{{Key: "_id", Value: w.config.ViewName}, {Key: "holder", Value: t.holder}, {Key: "fence", Value: t.fence}}
+	}
+	result, err := w.store.db.Collection(leasesCollection).UpdateOne(mongo.NewSessionContext(ctx, s), filter, update, options.UpdateOne().SetCollation(binaryCollation()))
 	w.remember(s)
 	if err != nil {
 		t.lost = true
@@ -54,4 +61,8 @@ func (t *Tenure) updateLease(ctx context.Context, unexpired bool, update mongo.P
 		return t.lostError()
 	}
 	return nil
+}
+
+func releaseUpdate() mongo.Pipeline {
+	return mongo.Pipeline{bson.D{{Key: "$set", Value: bson.D{{Key: "holder", Value: nil}, {Key: "expiresAt", Value: bson.DateTime(0)}, {Key: "holderReady", Value: false}, {Key: "updatedAt", Value: "$$NOW"}}}}}
 }

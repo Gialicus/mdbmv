@@ -19,10 +19,12 @@ import (
 // per lifecycle, after Setup. It borrows the database and launches no tasks.
 // All tenures from a writer share serialization and the causal chain.
 type Writer struct {
-	mu     sync.Mutex
-	store  setupDatabase
-	config NormalizedConfig
-	causal bson.Timestamp
+	mu          sync.Mutex
+	store       setupDatabase
+	config      NormalizedConfig
+	causal      bson.Timestamp
+	current     *Tenure
+	brokenCause error
 }
 
 // Tenure is an immutable holder/fence pair with locally revocable authority.
@@ -134,7 +136,11 @@ func (w *Writer) Acquire(ctx context.Context, instanceID string) (*Tenure, error
 	if instanceID == "" {
 		return nil, invalid("instance identifier is required")
 	}
+	if w.brokenCause != nil {
+		return nil, w.brokenError()
+	}
 	if err := w.compatible(ctx); err != nil {
+		w.rejectIncompatible(ctx, err)
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, w.store.timeout)
@@ -145,7 +151,7 @@ func (w *Writer) Acquire(ctx context.Context, instanceID string) (*Tenure, error
 	}
 	defer s.EndSession(ctx)
 	sc := mongo.NewSessionContext(ctx, s)
-	filter := bson.D{{Key: "_id", Value: w.config.ViewName}, {Key: "schemaVersion", Value: int32(2)}, {Key: "configFingerprint", Value: w.config.Fingerprint()}, {Key: "broken", Value: false}, {Key: "fence", Value: bson.D{{Key: "$lt", Value: int64(math.MaxInt64)}}}, {Key: "$expr", Value: bson.D{{Key: "$or", Value: bson.A{bson.D{{Key: "$eq", Value: bson.A{"$holder", nil}}}, bson.D{{Key: "$lte", Value: bson.A{"$expiresAt", "$$NOW"}}}}}}}}
+	filter := append(w.acquisitionFilter(), bson.E{Key: "fence", Value: bson.D{{Key: "$lt", Value: int64(math.MaxInt64)}}})
 	set := bson.D{{Key: "holder", Value: literal(instanceID)}, {Key: "fence", Value: bson.D{{Key: "$add", Value: bson.A{"$fence", int64(1)}}}}, {Key: "expiresAt", Value: w.expiry()}, {Key: "holderReady", Value: false}, {Key: "workPending", Value: false}, {Key: "progressExpected", Value: false}, {Key: "lastHeartbeatAt", Value: "$$NOW"}, {Key: "lastProgressAt", Value: "$$NOW"}, {Key: "updatedAt", Value: "$$NOW"}}
 	var lease bson.Raw
 	err = w.store.db.Collection(leasesCollection).FindOneAndUpdate(sc, filter, mongo.Pipeline{bson.D{{Key: "$set", Value: set}}}, options.FindOneAndUpdate().SetReturnDocument(options.After).SetCollation(binaryCollation())).Decode(&lease)
@@ -156,7 +162,9 @@ func (w *Writer) Acquire(ctx context.Context, instanceID string) (*Tenure, error
 	if err != nil {
 		return nil, err
 	}
-	return &Tenure{writer: w, holder: instanceID, fence: lease.Lookup("fence").Int64()}, nil
+	tenure := &Tenure{writer: w, holder: instanceID, fence: lease.Lookup("fence").Int64()}
+	w.current = tenure
+	return tenure, nil
 }
 
 func (w *Writer) expiry() bson.D {
@@ -171,7 +179,7 @@ func (w *Writer) acquisitionMiss(ctx context.Context) error {
 		return setupError(BrokenView, "view requires operator repair", nil)
 	}
 	if fence, ok := lease.Lookup("fence").Int64OK(); ok && fence == math.MaxInt64 {
-		eligible := bson.D{{Key: "_id", Value: w.config.ViewName}, {Key: "schemaVersion", Value: int32(2)}, {Key: "configFingerprint", Value: w.config.Fingerprint()}, {Key: "broken", Value: false}, {Key: "fence", Value: int64(math.MaxInt64)}, {Key: "$expr", Value: bson.D{{Key: "$or", Value: bson.A{bson.D{{Key: "$eq", Value: bson.A{"$holder", nil}}}, bson.D{{Key: "$lte", Value: bson.A{"$expiresAt", "$$NOW"}}}}}}}}
+		eligible := append(w.acquisitionFilter(), bson.E{Key: "fence", Value: int64(math.MaxInt64)})
 		result, err := w.store.db.Collection(leasesCollection).UpdateOne(ctx, eligible, counterBrokenUpdate(), options.UpdateOne().SetCollation(binaryCollation()))
 		if err != nil {
 			return err
@@ -197,4 +205,8 @@ func (t *Tenure) filter(unexpired bool) bson.D {
 func (t *Tenure) lostError() error {
 	t.lost = true
 	return setupError(LeaseLost, "tenure no longer authorizes work", nil)
+}
+
+func (w *Writer) acquisitionFilter() bson.D {
+	return bson.D{{Key: "_id", Value: w.config.ViewName}, {Key: "schemaVersion", Value: int32(2)}, {Key: "configFingerprint", Value: w.config.Fingerprint()}, {Key: "broken", Value: false}, {Key: "$expr", Value: bson.D{{Key: "$or", Value: bson.A{bson.D{{Key: "$eq", Value: bson.A{"$holder", nil}}}, bson.D{{Key: "$lte", Value: bson.A{"$expiresAt", "$$NOW"}}}}}}}}
 }

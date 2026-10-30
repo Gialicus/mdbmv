@@ -139,3 +139,9 @@ The materialization causal test monitors `afterClusterTime` on the first guard
 of each transaction and compares it with acquisition, required source/lookup
 operation times, and prior commits across session replacement. It is not a
 lagging-replica or failover test (CAUSAL-01 and DEPLOY-01 remain pending).
+
+Review regressions `TestWriterJoinsThroughEmbeddedSourceID` and
+`TestWriterDetectedUUIDMismatchStopsExistingTenure` pass on both topologies.
+The latter covers successful and failed persistence of a detected UUID mismatch:
+existing tenure output is blocked in both cases, and known local broken state
+cannot be cleared by shared state or reacquisition.

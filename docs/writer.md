@@ -16,7 +16,11 @@ err = tenure.Apply(ctx, ids, eventClusterTime) // ids: []bson.RawValue
 ```
 
 `Acquire` repeats read-only deployment/profile/index/state/UUID compatibility
-checks. It never creates or repairs structures. Acquisition is one conditional
+checks. It never creates or repairs structures. A detected compatibility safety failure
+sticks locally and revokes existing tenure authority. An authorized current
+holder also attempts guarded broken-state persistence and conditional release;
+failure to persist cannot restore local authority. A contender never modifies
+another holder. Acquisition is one conditional
 majority write using server time; an unexpired lease returns `NotLeader`.
 `Tenure.Fence()` is an immutable BSON Int64 tenure number. Instance IDs are
 caller-supplied globally unique lifecycle identifiers, never interpreted as

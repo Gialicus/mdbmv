@@ -2,6 +2,7 @@ package mdbmv
 
 import (
 	"context"
+	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -61,9 +62,9 @@ func (w *Writer) materialize(ctx context.Context, id bson.RawValue) error {
 			// Evaluate each relation independently in the same snapshot. Projecting
 			// only its local path before joining avoids retaining large source fields,
 			// and no previous alias can overwrite another relation's input path.
-			localProjection := bson.D{{Key: "_id", Value: 1}}
-			if lookup.LocalField != "_id" {
-				localProjection = append(localProjection, bson.E{Key: lookup.LocalField, Value: 1})
+			localProjection := bson.D{{Key: lookup.LocalField, Value: 1}}
+			if lookup.LocalField != "_id" && !strings.HasPrefix(lookup.LocalField, "_id.") {
+				localProjection = append(localProjection, bson.E{Key: "_id", Value: 0})
 			}
 			joined, err := w.aggregateOne(ctx, mongo.Pipeline{match,
 				bson.D{{Key: "$project", Value: localProjection}},
