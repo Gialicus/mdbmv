@@ -6,8 +6,8 @@ Configuration validation and canonical fingerprints (ticket 01) are implemented.
 Ticket 02 is resolved and adds the public `Setup(ctx, database, configs)` API for deployment and
 namespace preflight, required indexes, durable compatibility checks, and atomic
 initialization. It does not start workers or materialize documents. Ticket 03 is
-resolved with fenced leases and current-state materialization. Ticket 04 adds
-source processing and prefix checkpoints; see [source scope](source.md). Tickets
+resolved with fenced leases and current-state materialization. Ticket 04 is
+resolved with source processing and prefix checkpoints; see [source scope](source.md). Tickets
 05–09 remain pending; full engine conformance is not claimed.
 
 ## Verified environment
@@ -29,3 +29,12 @@ Full suite including replica-set, mongos, authenticated and negative fixtures:
 `go test -race -cover ./...` passed, **85.5% statement coverage**. `go vet`,
 gofmt, shell syntax and diff checks passed. Independent Standards and Spec
 reviews have zero unresolved findings. See [review](reviews/ticket02.md).
+
+## Ticket 04 verification
+
+Full suite on the corrected implementation, including physical shard pause and
+all positive/negative/authenticated fixtures: `go test -race` with coverage
+profiling passed in 122.339s, **86.2% statement coverage**. `go vet`, gofmt,
+shell syntax and diff checks passed. Independent Standards and Spec reviews have
+zero outstanding findings. See [review](reviews/ticket04.md),
+[source contract](source.md) and [scenario evidence](conformance.md).

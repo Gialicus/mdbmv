@@ -186,5 +186,20 @@ Review regressions cover a late failed reader response held across release and
 same-writer reacquisition (`TestSourceObsoleteFailureCannotBreakReacquiredTenure`),
 reader reopening before throttle expires (`TestSourceReopenPreservesCheckpointThrottle`),
 and an infrastructure retry round interrupted by successful checkpoint progress
-(`TestSourceReaderRetryRoundResetsAfterCheckpointProgress`). All three must pass
-before the ticket is resolved.
+(`TestSourceReaderRetryRoundResetsAfterCheckpointProgress`). All three pass in the final complete verification.
+
+## Final ticket 04 verification
+
+2026-10-30, corrected candidate `70a83ef`: full `go test -race` with coverage
+profiling, all documented positive/negative/authenticated fixture variables and
+`MDBMV_TEST_CAUSAL_LAG=1` **passed** in **122.339s**, **86.2% statement coverage**.
+Go 1.27.3, driver v2.9.2 and MongoDB 8.0.32 on the replica set and mongos were
+verified. `go vet ./...`, gofmt, shell syntax and `git diff --check` passed.
+No required ticket-04 target was skipped for missing infrastructure. The three
+intentional skips are the replica-set branches of the setup shard-key test,
+physical causal-shard test and writer sharded-input test; all execute through
+mongos. [Independent review](reviews/ticket04.md): Standards 0 outstanding;
+Spec 0 outstanding. Implementation commits: `fbee5ca`, `70a83ef`.
+
+The dedicated fixture containers/network are removed after verification. Other
+Docker services are unaffected. Full engine conformance remains pending.
