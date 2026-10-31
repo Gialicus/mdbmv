@@ -223,11 +223,14 @@ func TestRefreshIdleBoundaryResumesAcrossTakeover(t *testing.T) {
 			awaitRefresh(t, ctx, db)
 			position := append(bson.Raw(nil), sourceResume(t, ctx, db).Lookup("position").Document()...)
 			assertBSON(t, position.Lookup("kind"), "operationTime")
-			cancel()
-			<-done
+			// Release serializes with the writer's acknowledged completion. Merely
+			// observing the durable marker can precede the commit acknowledgment;
+			// canceling at that instant deliberately creates an uncertain outcome.
 			if err := first.Release(ctx); err != nil {
 				t.Fatal(err)
 			}
+			cancel()
+			<-done
 			// This event occurs with no reader. The durable timestamp must cover it.
 			if _, err := db.Collection("orders").InsertOne(ctx, bson.D{{Key: "_id", Value: 1}, {Key: "status", Value: "between-tenures"}}); err != nil {
 				t.Fatal(err)
@@ -367,11 +370,14 @@ func TestRefreshDefaultTakeoverRebuildsCompletedBaseline(t *testing.T) {
 			first := acquireTestTenure(t, ctx, newTestWriter(t, db, config), "first")
 			cancel, done := runTestView(t, ctx, first)
 			awaitRefresh(t, ctx, db)
-			cancel()
-			<-done
+			// Release serializes with the writer's acknowledged completion. Merely
+			// observing the durable marker can precede the commit acknowledgment;
+			// canceling at that instant deliberately creates an uncertain outcome.
 			if err := first.Release(ctx); err != nil {
 				t.Fatal(err)
 			}
+			cancel()
+			<-done
 			if _, err := db.Collection("orders_mv").InsertOne(ctx, bson.D{{Key: "_id", Value: "stale"}}); err != nil {
 				t.Fatal(err)
 			}

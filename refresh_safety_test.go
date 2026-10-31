@@ -123,3 +123,44 @@ func TestRefreshQueryFailureCannotHideReaderSafetyFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestRefreshCancellationCannotDiscardTerminalFailure(t *testing.T) {
+	for _, uri := range integrationURIs(t) {
+		t.Run(uri, func(t *testing.T) {
+			monitor, failed, retired, resume := terminalReaderBarrier()
+			defer resume()
+			db, ctx := setupFixture(t, uri, monitor)
+			config := orderConfig()[0]
+			if err := mdbmv.Setup(ctx, db, []mdbmv.Config{config}); err != nil {
+				t.Fatal(err)
+			}
+			writer := newTestWriter(t, db, config)
+			tenure := acquireTestTenure(t, ctx, writer, "terminal-cancellation")
+			cancel, done := runTestView(t, ctx, tenure)
+			awaitRefresh(t, ctx, db)
+			configureWriterFailure(t, ctx, db, bson.D{{Key: "times", Value: 1}}, bson.D{{Key: "failCommands", Value: bson.A{"getMore"}}, {Key: "errorCode", Value: int32(13)}, {Key: "errorLabels", Value: bson.A{}}})
+			select {
+			case <-failed:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			cancel()
+			select {
+			case <-retired:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			resume()
+			select {
+			case err := <-done:
+				requireCode(t, err, mdbmv.StateMismatch)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			// Persistence may have been canceled; this writer must retain the local
+			// safety failure and refuse reacquisition even if shared state is unchanged.
+			_, err := writer.Acquire(ctx, "must-not-reacquire")
+			requireCode(t, err, mdbmv.BrokenView)
+		})
+	}
+}

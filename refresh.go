@@ -51,7 +51,7 @@ func (t *Tenure) Run(ctx context.Context) error {
 					retiredErr := classifySourceError(<-done)
 					if processingFailurePriority(retiredErr) == 3 {
 						if errors.Is(retiredErr, errGuardExhausted) {
-							retiredErr = t.retrySource(ctx, func() error { return errGuardExhausted }, nil)
+							retiredErr = t.refreshCounterFailure(ctx)
 						}
 						request.result <- setupError(RefreshFailed, "retired stream has a safety failure", retiredErr)
 						return retiredErr
@@ -75,17 +75,18 @@ func (t *Tenure) Run(ctx context.Context) error {
 					}
 					err = classifySourceError(err)
 					if errors.Is(err, errGuardExhausted) {
-						err = t.retrySource(ctx, func() error { return errGuardExhausted }, nil)
+						err = t.refreshCounterFailure(ctx)
 						if pending != nil {
 							pending.result <- setupError(RefreshFailed, "refresh counter exhausted", err)
 						}
 						return err
 					}
 					if ctx.Err() != nil {
+						err = preferProcessingFailure(ctx.Err(), err)
 						if pending != nil {
-							pending.result <- setupError(RefreshFailed, "refresh interrupted", ctx.Err())
+							pending.result <- setupError(RefreshFailed, "refresh interrupted", err)
 						}
-						return ctx.Err()
+						return err
 					}
 					var public *Error
 					if errors.As(err, &public) && public.Code != SetupFailed {
@@ -118,15 +119,27 @@ func (t *Tenure) Run(ctx context.Context) error {
 					break selectEpoch
 				case <-ctx.Done():
 					cancel()
-					<-done
-					if pending != nil {
-						pending.result <- setupError(RefreshFailed, "refresh interrupted", ctx.Err())
+					err = preferProcessingFailure(ctx.Err(), classifySourceError(<-done))
+					if errors.Is(err, errGuardExhausted) {
+						err = t.refreshCounterFailure(ctx)
 					}
-					return ctx.Err()
+					if pending != nil {
+						pending.result <- setupError(RefreshFailed, "refresh interrupted", err)
+					}
+					return err
 				}
 			}
 		}
 	})
+}
+
+func (t *Tenure) refreshCounterFailure(ctx context.Context) error {
+	if ctx.Err() != nil {
+		// processStreams will retain this safety failure locally even when the
+		// canceled context prevents durable broken-state persistence.
+		return setupError(BrokenView, "CounterExhausted", errGuardExhausted)
+	}
+	return t.retrySource(ctx, func() error { return errGuardExhausted }, nil)
 }
 
 // Refresh requests a full rebuild from the active Run and waits for its durable
