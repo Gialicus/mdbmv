@@ -192,7 +192,7 @@ func TestDeadLetterPersistenceFailureKeepsPrefixUncommitted(t *testing.T) {
 			observed := make(chan struct{}, 1)
 			var projections atomic.Int32
 			monitor := &event.CommandMonitor{Started: func(_ context.Context, e *event.CommandStartedEvent) {
-				if e.CommandName == "aggregate" {
+				if name, _ := e.Command.Lookup("aggregate").StringValueOK(); e.CommandName == "aggregate" && name == "orders" {
 					stages, _ := e.Command.Lookup("pipeline").Array().Values()
 					if len(stages) > 0 && stages[0].Document().Lookup("$match").Type != 0 {
 						projections.Add(1)
