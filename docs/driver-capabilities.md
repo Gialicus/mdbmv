@@ -53,22 +53,20 @@ Use `buildInfo`/`hello` for release/topology/session capabilities, full `listCol
 
 `connectionStatus: 1, showPrivileges: true` reports authenticated users' resource/action grants. A read-only permission checker can evaluate those grants before DDL, including namespace-specific and wildcard resources. It must handle authentication-disabled deployments explicitly and fail when the required capability cannot be established. A successful read does not prove write, collection-creation or index-creation authorization. [connectionStatus](https://www.mongodb.com/docs/v8.0/reference/command/connectionStatus/).
 
-The eventual privilege matrix needs source/lookup `find` and `changeStream`; engine-owned output/internal `find`, `insert`, `update`, `remove`; setup `createCollection`, `createIndex`, `listCollections`, `listIndexes`; and metadata permissions needed for sharding inspection. Compute grants against actual resources, not role names. This list is planning guidance and needs executable preflight tests. [MongoDB privilege actions](https://www.mongodb.com/docs/v8.0/reference/privilege-actions/).
+The implemented privilege checker requires source/lookup `find` and `changeStream`; engine-owned output/internal `find`, `insert`, `update`, `remove`; setup `createCollection`, `createIndex`, `listCollections`, `listIndexes`; and metadata permissions needed for sharding inspection. Compute grants against actual resources, not role names. `TestSetupChecksPermissionsBeforeCreatingAnything` exercises restricted grants and verifies rejection before writes. [MongoDB privilege actions](https://www.mongodb.com/docs/v8.0/reference/privilege-actions/).
 
-Exact sharding-key inspection needs an explicit, tested metadata strategy through mongos. `config.collections` exposes routing metadata, but MongoDB labels the config schema internal and changeable. Do not assume `listCollections` proves the exact shard key. An adapter using config metadata must isolate that dependence to the targeted server family, request read-only metadata access, validate document shape and fail closed. This is a preflight implementation risk, not proof that sharding is supported. [MongoDB config database reference](https://www.mongodb.com/docs/v8.0/reference/config-database/).
+The adapter inspects the exact shard key through mongos using majority reads of `config.collections`. `config.collections` exposes routing metadata, but MongoDB labels the config schema internal and changeable. Do not assume `listCollections` proves the exact shard key. An adapter using config metadata must isolate that dependence to the targeted server family, request read-only metadata access, validate document shape and fail closed. `TestSetupEnforcesShardKeysAndAcceptsRangedID` covers supported/rejected keys; the dependency remains isolated to the explicit 8.0 family. [MongoDB config database reference](https://www.mongodb.com/docs/v8.0/reference/config-database/).
 
 MongoDB 8.0 documents `$lookup` inside transactions targeting sharded collections, so this core requirement has a documented server capability. DEPLOY-02 now exercises the Engine pipeline on physically separated sharded inputs,
 complementing the suspended-shard and old-writer fencing tests. [MongoDB 8.0 lookup reference](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/lookup/).
 
-## Gaps and feasibility findings
+## Implemented evidence and limits
 
-No normative contradiction was established by this review. The following are unresolved implementation/verification obligations:
-
-- Metadata and permission preflight must prove the exact collection profile without writes, including encryption and shard keys. Limited database CRUD privileges alone are insufficient.
+- Read-only preflight verifies metadata, grants, encrypted join fields and shard keys before writes. Limited database CRUD privileges alone are insufficient; see the setup scenarios in the current matrix.
 - The writer serializes commit resolution and locally revokes an unresolved tenure; its injected lost-acknowledgement test passes. Source checkpoint commitId reconciliation is verified in ticket 04. Local cancellation does not prove server abortion.
 - Writer projection uses `$type` missing detection and separate projected lookups in one snapshot; BSON undefined and 9 MiB unused source/foreign fields are covered. Ticket 07 adds singleton isolation and origin-aware classification; see
   [error mapping and operator recovery](errors.md).
 - Full-refresh scanning, staging, catch-up and interruption are exercised by ticket 06; see [refresh](refresh.md) and [conformance](conformance.md).
 - The source scenario report also records 8.0 source-stream evidence in both topologies. The current [matrix](conformance-matrix.md) maps every required scenario; final
   run and review evidence is recorded in [conformance](conformance.md).
-- Earlier sandboxed attempts failed at Go proxy DNS, Docker socket access and Git initialization. A later retry with sandbox escalation succeeded for all three. The environment is now reproducible via `scripts/mongodb-test-env.sh`; setup evidence is recorded separately from pending full-engine acceptance.
+- Docker fixtures and failure controls are reproducible via the two scripts documented in [test environment](test-environment.md). Missing opt-in environments explicitly skip and are never acceptance evidence.

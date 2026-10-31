@@ -22,13 +22,16 @@ func TestEngineRetriesClosedConnectionsBeyondRound(t *testing.T) {
 	for _, uri := range integrationURIs(t) {
 		t.Run(uri, func(t *testing.T) {
 			var failures atomic.Int64
+			var retryRounds atomic.Int64
 			db, ctx := setupFixture(t, uri, &event.CommandMonitor{Failed: func(_ context.Context, e *event.CommandFailedEvent) {
 				if e.CommandName == "aggregate" {
 					failures.Add(1)
 				}
 			}})
 			config := boundedSourceConfig(1, 1)
-			config.Options.LockRenewIntervalMs = sourceInt(1000)
+			// Leave a quiet observation interval for faults to reach processing,
+			// rather than spending the failpoint on health aggregate commands.
+			config.Options.LockRenewIntervalMs = sourceInt(10000)
 			config.Options.FlushAttemptLimit = sourceInt(2)
 			// Initialize with the normal setup retry budget before lowering the
 			// processing round to two attempts for this fault scenario.
@@ -36,12 +39,18 @@ func TestEngineRetriesClosedConnectionsBeyondRound(t *testing.T) {
 				t.Fatal(err)
 			}
 			var engine mdbmv.Engine
-			if err := engine.Start(ctx, db, []mdbmv.Config{config}, nil); err != nil {
+			observer := mdbmv.ObserverFunc(func(e mdbmv.Event) {
+				if e.Kind == "retry_exhausted" && e.Metric == "retry_round_total" {
+					retryRounds.Add(e.Value)
+				}
+			})
+			if err := engine.Start(ctx, db, []mdbmv.Config{config}, observer); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = engine.Stop(context.Background(), &mdbmv.StopOptions{Force: true, Timeout: time.Second}) })
 			awaitSource(t, ctx, func() bool { return engine.Health().Ready })
 			failures.Store(0)
+			retryRounds.Store(0)
 			configureWriterFailure(t, ctx, db, bson.D{{Key: "times", Value: 8}}, bson.D{
 				{Key: "failCommands", Value: bson.A{"aggregate"}}, {Key: "closeConnection", Value: true},
 			})
@@ -52,7 +61,7 @@ func TestEngineRetriesClosedConnectionsBeyondRound(t *testing.T) {
 				var out bson.Raw
 				err := db.Collection("orders_mv").FindOne(ctx, bson.D{{Key: "_id", Value: 1}}).Decode(&out)
 				status, _ := out.Lookup("status").StringValueOK()
-				return err == nil && status == "after-network-failures" && engine.Health().Ready
+				return err == nil && status == "after-network-failures" && engine.Health().Ready && retryRounds.Load() > 0
 			})
 			if failures.Load() < 8 {
 				t.Fatalf("expected eight actual closed-connection failures beyond retry limit 2, got %d", failures.Load())

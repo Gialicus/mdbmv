@@ -56,8 +56,9 @@ Do not run another suite concurrently against them. Test databases have unique
 names and are dropped through bounded cleanup contexts.
 
 Observed server version for the 8.0 fixtures on 2026-10-29: **8.0.32**.
-The support allowlist certifies the implemented setup boundary only. See
-[scenario evidence](conformance.md) for the remaining engine obligations.
+The support allowlist is limited to the tested family and deployment profile. See
+the [current scenario matrix](conformance-matrix.md), [release manifest](supported-releases.json)
+and [run evidence](conformance.md) for the verified Engine scope.
 
 Cold-start verification: all dedicated containers/network were removed and
 successfully recreated from zero on 2026-10-29, including authenticated replica-set

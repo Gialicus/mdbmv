@@ -15,7 +15,7 @@ Environment keys (Go 1.27.3 darwin/arm64, driver v2.9.2 throughout):
 - A: authenticated 8.0.32 replica set with restricted permission grants.
 
 Only server family 8.0 is claimed. MongoDB 7.0 is a rejection fixture.
-The three replica-set branches of sharding-only tests intentionally skip; their
+The four replica-set branches of sharding-only tests intentionally skip; their
 mongos branches must pass. Missing opt-in deployment/physical-pause environments
 are skips, never passing evidence. No other family or sharded-cluster rolling
 upgrade is certified. Tests at the Writer/Tenure boundaries remain protocol
@@ -51,7 +51,7 @@ Crash barriers cancel and join volatile workers; they do not kill OS processes.
 | FAN-05 | `TestLookupCrashAndConcurrentRelationChangesConverge` | R + M | pending final run |
 | BUF-01 | `TestSourceBufferKeepsLaterGenerationAndCountsBothSlots`, `TestSourceLaterUpdateSurvivesDetachedSnapshot` | U + R + M | pending final run |
 | BUF-02 | `TestSourceBufferCapacityOneWakesOnCheckpointAndCancellation`, `TestSourceCapacityOneProcessesPrefetchedBatchAndTypedIDs`, `TestSourceCancellationWakesFullBufferAndKeepsClientUsable`, `TestSourceReleaseStopsIdleReader` | U + R + M | pending final run |
-| SCHED-01 | `TestSourceSchedulingRespectsThrottleAndDebounceCeiling`, `TestSourceReopenPreservesCheckpointThrottle` | U | pending final run |
+| SCHED-01 | `TestSourceSchedulingRespectsThrottleAndDebounceCeiling`, `TestSourceReopenPreservesCheckpointThrottle` | U + R + M | pending final run |
 | CAUSAL-01 | `TestSourceDeliveredEventCausallyBoundsDelayedSnapshot`, `TestSourcePausedShardCannotCompleteCausalPrefix` | R + M (physical pause: M) | pending final run |
 | CAUSAL-02 | `TestWriterTransfersCausalChainAcrossSessions` | R + M | pending final run |
 | LEASE-01 | `TestWriterContendersAcquireOnlyOneTenure` | R + M | pending final run |

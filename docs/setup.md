@@ -11,8 +11,8 @@ err := mdbmv.Setup(ctx, database, []mdbmv.Config{
 `database` is a borrowed `*mongo.Database`. `Setup` copies and validates every
 configuration before touching it, derives majority/primary database handles,
 and leaves the caller's client open. The API prepares the database; it launches
-no workers, leases, streams, or listeners. Lifecycle and materialization are
-later tickets. The caller must exclusively reserve output/internal collections
+no workers, leases, streams, or listeners. [Engine](lifecycle.md) provides automatic
+lifecycle and materialization. The caller must exclusively reserve output/internal collections
 for this engine and supply an ordinary application database.
 
 Before any writes, setup checks every configured namespace and durable record
