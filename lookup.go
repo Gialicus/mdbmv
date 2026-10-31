@@ -123,7 +123,7 @@ func (t *Tenure) lookupEpoch(ctx context.Context, state streamPosition, progress
 		}
 		// An interrupted enumeration restarts from the beginning, keeping this event
 		// and its token uncommitted. Each completed block is independently replayable.
-		if err = t.retrySource(ctx, func() error { return t.enumerateLookup(ctx, state, id, required) }, nil); err != nil {
+		if err = t.retrySource(ctx, func() error { return t.enumerateLookup(ctx, state, id, required, false) }, nil); err != nil {
 			return err
 		}
 		commitID := bson.NewObjectID().Hex()
@@ -137,7 +137,7 @@ func (t *Tenure) lookupEpoch(ctx context.Context, state streamPosition, progress
 	return ctx.Err()
 }
 
-func (t *Tenure) enumerateLookup(ctx context.Context, state streamPosition, id bson.RawValue, required bson.Timestamp) error {
+func (t *Tenure) enumerateLookup(ctx context.Context, state streamPosition, id bson.RawValue, required bson.Timestamp, finite bool) error {
 	if id.Type == bson.TypeNull {
 		return nil
 	}
@@ -190,7 +190,20 @@ func (t *Tenure) enumerateLookup(ctx context.Context, state streamPosition, id b
 		if id.Type == 0 {
 			return setupError(StateMismatch, "fan-out source ID missing", nil)
 		}
-		if err = t.applyStreamBatch(ctx, []bson.RawValue{id}, required, state); err != nil {
+		work := t.streamWork([]bson.RawValue{id}, state)
+		apply := func() error { return t.applyStreamWork(ctx, work, required) }
+		err = apply()
+		// Finish an isolated singleton before abandoning its cursor. Other
+		// infrastructure failures restart enumeration immediately, as §9.3
+		// requires. A completed local retry still restarts the whole event.
+		if err != nil && !finite && len(work.pending) > 0 {
+			interrupted := err
+			if retryErr := t.retrySource(ctx, apply, nil); retryErr != nil {
+				return retryErr
+			}
+			return interrupted
+		}
+		if err != nil {
 			return err
 		}
 	}

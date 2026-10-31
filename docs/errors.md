@@ -9,13 +9,20 @@ A batch with a document-attributed failure aborts before isolation. Smaller
 transactions recompute current source state with the same causal bound and
 originating stream. A failed singleton is handled in a separate fenced,
 majority-committed dead-letter transaction. Its previous output is retained.
-A failed dead-letter write leaves the stream prefix uncommitted.
+A failed dead-letter write leaves the stream prefix uncommitted. Incremental
+work retains its isolated handling decision within that bounded batch between
+retries; retry waits release the writer coordinator for lease renewal. Fan-out
+retains and finishes that singleton before advancing its enumeration cursor.
+There is no tenure-global set of failed IDs or poison counters. A refresh epoch
+can be discarded and safely replayed after failure.
 
 `ProjectionTooLarge` means the final encoded output exceeds 16 MiB; it can be
-dead-lettered immediately after singleton isolation. `UnknownDocument` requires
-`poisonRetries` consecutive attributable singleton failures. Infrastructure
-failures do not increment or reset the count. Unknown server codes remain
-infrastructure failures and never authorize checkpoint advancement.
+dead-lettered immediately after singleton isolation. The fixed projection language currently has no server-code mapping that safely
+establishes `UnknownDocument`. Unfamiliar server failures remain infrastructure
+failures and never authorize checkpoint advancement. The §12 `poisonRetries`
+policy applies only after reproducible data dependence has been established;
+this implementation does not infer that from arbitrary singleton errors or
+claim synthetic UnknownDocument isolation coverage.
 
 Episodes hash the exact BSON type byte and value bytes, with the view, originating
 collection and stable error class, using specification §12.3. Messages are stored
@@ -41,10 +48,10 @@ Health snapshots and observer metrics are ticket 08.
 | Commit: `UnknownTransactionCommitResult`, network/timeout | Retry the same commit; revoke tenure on unresolved outcome. |
 | Any: driver network/timeout; codes 6, 7, 24, 50, 89, 91, 112, 189, 244, 251, 262, 10107, 11600, 11602, 13435 | Infrastructure retry; retain prefix, never dead-letter an arbitrary ID. |
 | Stream: 286 | Full-view history recovery. |
-| Any: 13, 18, 2, 9, 20, 22, 59, 66, 72, 73, 115, 121, 168, 260, 280, 11000, 15999, 40324, without overriding retry labels | `StateMismatch`; local and, while fenced, durable broken state. Initialization duplicate-key adoption remains setup-specific. |
+| Any: 13, 18, 2, 9, 20, 22, 59, 66, 72, 73, 115, 121, 168, 260, 280, 11000, 15999, 17124, 40324, without overriding retry labels | `StateMismatch`; local and, while fenced, durable broken state. Initialization duplicate-key adoption remains setup-specific. |
 | Any: 26; observed drop/rename/dropDatabase/invalidate | `ObservedNamespaceChanged`; broken without checkpointing the event. |
 | Internal guard/output/dead-letter mutation: 10334 | `StateMismatch`; malformed/oversized internal request. |
-| Projection read: 17124, without overriding labels or transport failure | Known aggregation value-type error; candidate `UnknownDocument`, requires singleton reproduction and `poisonRetries`. All other unattributed projection codes remain infrastructure. |
+| Projection read: 17124, without overriding labels or transport failure | `StateMismatch`: the engine emits no `$size` operator; this error cannot safely be attributed to a source ID. |
 | Locally encoded final projection > 16 MiB | `ProjectionTooLarge`; isolate singleton, then dead-letter. A generic aggregate 10334 alone is insufficient to identify an oversized final output. |
 | Batch limit: 10334 in an unattributed projection read, 257, 388 | Split multi-ID batch; singleton remains uncommitted unless independently attributed. |
 | Missing/malformed durable record, incompatible index/profile, input UUID mismatch, BSON preservation defect | Broken with the specific compatibility/state code. |

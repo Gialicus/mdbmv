@@ -13,20 +13,18 @@ import (
 
 // documentFailure is created only by a projection operation with known origin.
 // It is never inferred from an arbitrary server failure or its message.
-type documentFailure struct {
-	class string
-	cause error
-}
-
-func (e *documentFailure) Unwrap() error { return e.cause }
-
-type poisonKey struct{ origin, id string }
-type poisonCount struct {
-	class    string
-	failures int64
-}
+type documentFailure struct{ class string }
 
 func (e *documentFailure) Error() string { return e.class }
+
+// A work item owns only its bounded batch. Failed dead-letter persistence
+// retains the isolation decision until retry or epoch cancellation.
+type documentWork struct {
+	ids     []bson.RawValue
+	origin  string
+	check   func(context.Context) error
+	pending map[string]string
+}
 
 func failureEpisode(view, collection string, id bson.RawValue, class string) string {
 	canonical := hex.EncodeToString(append([]byte{byte(id.Type)}, id.Value...))
@@ -61,73 +59,69 @@ func (t *Tenure) deadLetter(ctx context.Context, id bson.RawValue, origin, class
 	})
 }
 
-// applyDocuments runs under the view coordinator. Every split and dead-letter
-// transaction retains its caller's phase reservation and session causal bound.
-func (t *Tenure) applyDocuments(ctx context.Context, ids []bson.RawValue, origin string, check func(context.Context) error) error {
-	for {
-		err := t.transaction(ctx, func(ctx context.Context) error {
-			if check != nil {
-				if err := check(ctx); err != nil {
-					return err
-				}
-			}
-			for _, id := range ids {
-				if err := t.writer.materialize(ctx, id); err != nil {
-					return err
-				}
-			}
-			return t.markProgress(ctx)
-		})
-		if t.lost {
-			return err
-		}
-		if err == nil {
-			for _, id := range ids {
-				t.forgetPoison(id)
-			}
-			return nil
-		}
-		var document *documentFailure
-		attributed := errors.As(err, &document)
-		if len(ids) > 1 && (attributed || batchLimitError(err)) {
-			mid := len(ids) / 2
-			if err := t.applyDocuments(ctx, ids[:mid], origin, check); err != nil {
-				return err
-			}
-			return t.applyDocuments(ctx, ids[mid:], origin, check)
-		}
-		if len(ids) != 1 || !attributed {
-			return err
-		}
-		key := poisonKey{origin: origin, id: string([]byte{byte(ids[0].Type)}) + string(ids[0].Value)}
-		if t.poison == nil {
-			t.poison = make(map[poisonKey]poisonCount)
-		}
-		count := t.poison[key]
-		if count.class != document.class {
-			count = poisonCount{class: document.class}
-		}
-		count.failures = min(count.failures+1, t.writer.config.Options.PoisonRetries)
-		t.poison[key] = count
-		if document.class == "UnknownDocument" && count.failures < t.writer.config.Options.PoisonRetries {
-			if err := writerBackoff(ctx, t.writer.config.Options, count.failures-1); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := t.deadLetter(ctx, ids[0], origin, document.class, count.failures, check); err != nil {
-			return err
-		}
-		delete(t.poison, key)
-		return nil
+// apply runs under writer.mu for each bounded transaction attempt. Retry waits
+// belong to the caller, so lease renewal can enter the coordinator between tries.
+func (work *documentWork) apply(ctx context.Context, t *Tenure) error {
+	if work.pending == nil {
+		work.pending = make(map[string]string)
 	}
+	return work.applyIDs(ctx, t, work.ids)
 }
 
-func (t *Tenure) forgetPoison(id bson.RawValue) {
-	raw := string([]byte{byte(id.Type)}) + string(id.Value)
-	for key := range t.poison {
-		if key.id == raw {
-			delete(t.poison, key)
+func (work *documentWork) applyIDs(ctx context.Context, t *Tenure, ids []bson.RawValue) error {
+	// Resume an already-isolated failure without reclassifying arbitrary IDs.
+	if len(work.pending) > 0 {
+		for _, id := range ids {
+			key := string([]byte{byte(id.Type)}) + string(id.Value)
+			if class, ok := work.pending[key]; ok {
+				if err := t.deadLetter(ctx, id, work.origin, class, 1, work.check); err != nil {
+					return err
+				}
+				delete(work.pending, key)
+			} else if err := work.materialize(ctx, t, []bson.RawValue{id}); err != nil {
+				return err
+			}
 		}
+		return nil
 	}
+	return work.materialize(ctx, t, ids)
+}
+
+func (work *documentWork) materialize(ctx context.Context, t *Tenure, ids []bson.RawValue) error {
+	err := t.transaction(ctx, func(ctx context.Context) error {
+		if work.check != nil {
+			if err := work.check(ctx); err != nil {
+				return err
+			}
+		}
+		for _, id := range ids {
+			if err := t.writer.materialize(ctx, id); err != nil {
+				return err
+			}
+		}
+		return t.markProgress(ctx)
+	})
+	if t.lost || err == nil {
+		return err
+	}
+	var document *documentFailure
+	attributed := errors.As(err, &document)
+	if len(ids) > 1 && (attributed || batchLimitError(err)) {
+		mid := len(ids) / 2
+		if err := work.applyIDs(ctx, t, ids[:mid]); err != nil {
+			return err
+		}
+		return work.applyIDs(ctx, t, ids[mid:])
+	}
+	if len(ids) == 1 && attributed {
+		id := ids[0]
+		key := string([]byte{byte(id.Type)}) + string(id.Value)
+		work.pending[key] = document.class
+		if err := t.deadLetter(ctx, id, work.origin, document.class, 1, work.check); err != nil {
+			return err
+		}
+		delete(work.pending, key)
+		return nil
+	}
+	return err
 }

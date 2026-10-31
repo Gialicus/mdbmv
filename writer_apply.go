@@ -56,8 +56,9 @@ func (t *Tenure) Apply(ctx context.Context, ids []bson.RawValue, required bson.T
 
 func (t *Tenure) applyBatch(ctx context.Context, ids []bson.RawValue) error {
 	w := t.writer
+	work := &documentWork{ids: ids, origin: w.config.Source.Collection}
 	for attempt := int64(0); attempt < w.config.Options.FlushAttemptLimit; attempt++ {
-		err := t.applyAttempt(ctx, ids)
+		err := work.apply(ctx, t)
 		if errors.Is(err, errGuardExhausted) {
 			err = t.updateLease(ctx, true, counterBrokenUpdate())
 			t.revoke()
@@ -97,10 +98,6 @@ func writerBackoff(ctx context.Context, options ResolvedOptions, attempt int64) 
 func hasLabel(err error, label string) bool {
 	var server mongo.ServerError
 	return errors.As(err, &server) && server.HasErrorLabel(label)
-}
-
-func (t *Tenure) applyAttempt(ctx context.Context, ids []bson.RawValue) error {
-	return t.applyDocuments(ctx, ids, t.writer.config.Source.Collection, nil)
 }
 
 func (t *Tenure) guard(ctx context.Context) error {

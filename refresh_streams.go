@@ -178,7 +178,7 @@ func (t *Tenure) epochPosition(ctx context.Context, name string, generation int6
 	}
 	bounded, cancel := context.WithTimeout(ctx, w.store.timeout)
 	defer cancel()
-	r, err := t.readStreamResume(bounded, name)
+	r, err := t.writer.readStreamResume(bounded, name)
 	if err != nil {
 		return streamPosition{}, err
 	}
@@ -249,11 +249,12 @@ func (t *Tenure) applyStaged(ctx context.Context, s *stagedStream, event *staged
 		}
 		return t.retrySource(ctx, work, nil)
 	}
+	work := t.streamWork([]bson.RawValue{event.id}, s.state)
 	err := retry(func() error {
 		if s.state.collection == t.writer.config.Source.Collection {
-			return t.applyStreamBatch(ctx, []bson.RawValue{event.id}, event.required, s.state)
+			return t.applyStreamWork(ctx, work, event.required)
 		}
-		return t.enumerateLookup(ctx, s.state, event.id, event.required)
+		return t.enumerateLookup(ctx, s.state, event.id, event.required, catchup)
 	})
 	if err != nil {
 		return err

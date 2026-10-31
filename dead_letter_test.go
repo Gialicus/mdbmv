@@ -2,7 +2,6 @@ package mdbmv_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -150,71 +149,6 @@ func TestDeadLetterRefreshCompletesAndRetriesFailedIDs(t *testing.T) {
 	}
 }
 
-func TestDeadLetterUnknownEpisodesMatchBSONFixturesAndReplayDoesNotInflate(t *testing.T) {
-	for _, uri := range integrationURIs(t) {
-		t.Run(uri, func(t *testing.T) {
-			db, ctx := setupFixture(t, uri, nil)
-			c := boundedSourceConfig(4, 1)
-			c.Options.PoisonRetries = sourceInt(3)
-			setupConfig := c
-			setupConfig.Options = nil
-			if err := mdbmv.Setup(ctx, db, []mdbmv.Config{setupConfig}); err != nil {
-				t.Fatalf("%v: %v", err, errors.Unwrap(err))
-			}
-			tenure := acquireTestTenure(t, ctx, newTestWriter(t, db, c), "episodes")
-			oid, _ := bson.ObjectIDFromHex("000000000000000000000001")
-			fixtures := []struct {
-				id      any
-				episode string
-			}{
-				{oid, "415734d5f36db385e74054d72a5fc327eabcfbf6a1efe20d3bb8e5c498d7c1c6"},
-				{int32(1), "711854b7fdbd49e439a7306497f3b2ab05c253183a68b3558dbd87151ab72322"},
-				{int64(1), "d12b9391b26bafc75ae13c62822d2f510f2db22580745ff66030d71b8624e522"},
-				{"1", "4785d2c623a4e355140005617ffb8eac9c0b1f6e460bd31154aad0e2cf55b4b2"},
-				{nil, "777ca3d5f72de447ce8ed93735e0a55de58f9de81938705a7a65da53abdba84f"},
-			}
-			for _, f := range fixtures {
-				var original bson.Raw
-				for replay := 0; replay < 2; replay++ {
-					configureWriterFailure(t, ctx, db, bson.D{{Key: "times", Value: 3}}, bson.D{{Key: "failCommands", Value: bson.A{"aggregate"}}, {Key: "errorCode", Value: int32(17124)}, {Key: "errorLabels", Value: bson.A{}}})
-					if err := tenure.Apply(ctx, []bson.RawValue{rawID(t, f.id)}, bson.Timestamp{}); err != nil {
-						t.Fatal(err)
-					}
-					var dead bson.Raw
-					if err := db.Collection("_mv_dead_letters").FindOne(ctx, bson.D{{Key: "failureEpisode", Value: f.episode}}).Decode(&dead); err != nil {
-						t.Fatal("episode fixture:", f.episode, err)
-					}
-					assertBSON(t, dead.Lookup("attempts"), int64(3))
-					assertBSON(t, dead.Lookup("sourceId"), f.id)
-					assertBSON(t, dead.Lookup("errorClass"), "UnknownDocument")
-					if replay == 1 {
-						assertBSON(t, dead.Lookup("_id"), original.Lookup("_id"))
-						assertBSON(t, dead.Lookup("firstFailureAt"), original.Lookup("firstFailureAt"))
-					}
-					original = dead
-				}
-			}
-			if deadLetterCount(t, ctx, db, bson.D{}) != 5 {
-				t.Fatal("replay duplicated episodes")
-			}
-			// Database-equivalent numeric IDs resolve together, while string "1" does not.
-			if err := tenure.Apply(ctx, []bson.RawValue{rawID(t, int64(1))}, bson.Timestamp{}); err != nil {
-				t.Fatal(err)
-			}
-			if deadLetterCount(t, ctx, db, bson.D{{Key: "resolved", Value: true}}) != 2 {
-				t.Fatal("numeric deletion did not resolve both BSON episodes")
-			}
-			configureWriterFailure(t, ctx, db, bson.D{{Key: "times", Value: 3}}, bson.D{{Key: "failCommands", Value: bson.A{"aggregate"}}, {Key: "errorCode", Value: int32(17124)}, {Key: "errorLabels", Value: bson.A{}}})
-			if err := tenure.Apply(ctx, []bson.RawValue{rawID(t, int32(1))}, bson.Timestamp{}); err != nil {
-				t.Fatal(err)
-			}
-			if deadLetterCount(t, ctx, db, bson.D{{Key: "resolved", Value: true}}) != 1 {
-				t.Fatal("failed replay did not reopen its episode")
-			}
-		})
-	}
-}
-
 func TestDeadLetterLabelsAndUnattributedFailuresNeverPoison(t *testing.T) {
 	for _, uri := range integrationURIs(t) {
 		for _, fault := range []struct {
@@ -226,6 +160,7 @@ func TestDeadLetterLabelsAndUnattributedFailuresNeverPoison(t *testing.T) {
 			{"transaction label", "aggregate", 17124, bson.A{"TransientTransactionError"}, true},
 			{"unknown commit label", "aggregate", 17124, bson.A{"UnknownTransactionCommitResult"}, false},
 			{"unknown server code", "aggregate", 8, bson.A{}, false},
+			{"unsupported projection operator", "aggregate", 17124, bson.A{}, false},
 			{"internal value error", "update", 17124, bson.A{}, false},
 		} {
 			t.Run(uri+fault.name, func(t *testing.T) {
@@ -255,7 +190,14 @@ func TestDeadLetterPersistenceFailureKeepsPrefixUncommitted(t *testing.T) {
 	for _, uri := range integrationURIs(t) {
 		t.Run(uri, func(t *testing.T) {
 			observed := make(chan struct{}, 1)
+			var projections atomic.Int32
 			monitor := &event.CommandMonitor{Started: func(_ context.Context, e *event.CommandStartedEvent) {
+				if e.CommandName == "aggregate" {
+					stages, _ := e.Command.Lookup("pipeline").Array().Values()
+					if len(stages) > 0 && stages[0].Document().Lookup("$match").Type != 0 {
+						projections.Add(1)
+					}
+				}
 				if name, _ := e.Command.Lookup("update").StringValueOK(); name == "_mv_dead_letters" {
 					select {
 					case observed <- struct{}{}:
@@ -296,6 +238,9 @@ func TestDeadLetterPersistenceFailureKeepsPrefixUncommitted(t *testing.T) {
 			awaitSource(t, ctx, func() bool { return sourceResume(t, ctx, db).Lookup("revision").Int64() > 0 })
 			if deadLetterCount(t, ctx, db, bson.D{{Key: "sourceId", Value: 3}, {Key: "resolved", Value: false}}) != 1 {
 				t.Fatal("prefix advanced before durable dead letter")
+			}
+			if projections.Load() != 2 {
+				t.Fatalf("failed persistence discarded the isolated decision: %d projection reads", projections.Load())
 			}
 		})
 	}
@@ -416,58 +361,62 @@ func TestDeadLetterDDLRequiresExplicitRepairAndFullBaseline(t *testing.T) {
 	}
 }
 
-func TestDeadLetterInfrastructureDoesNotResetSingletonPoisonCount(t *testing.T) {
+func TestDeadLetterReplayReopensStableEpisodeAndNumericSuccessResolvesAll(t *testing.T) {
 	for _, uri := range integrationURIs(t) {
 		t.Run(uri, func(t *testing.T) {
-			var db *mongo.Database
-			var armed atomic.Bool
-			var calls atomic.Int32
-			injectionErrors := make(chan error, 4)
-			monitor := &event.CommandMonitor{Started: func(ctx context.Context, e *event.CommandStartedEvent) {
-				if !armed.Load() || e.CommandName != "aggregate" {
-					return
-				}
-				n := calls.Add(1)
-				if n > 4 {
-					return
-				}
-				code := int32(17124)
-				if n == 2 {
-					code = 50
-				}
-				faultCtx, done := context.WithTimeout(context.Background(), 5*time.Second)
-				defer done()
-				injectionErrors <- db.Client().Database("admin").RunCommand(faultCtx, bson.D{{Key: "configureFailPoint", Value: "failCommand"}, {Key: "mode", Value: bson.D{{Key: "times", Value: 1}}}, {Key: "data", Value: bson.D{{Key: "failCommands", Value: bson.A{"aggregate"}}, {Key: "errorCode", Value: code}, {Key: "errorLabels", Value: bson.A{}}}}}).Err()
-			}}
-			var ctx context.Context
-			db, ctx = setupFixture(t, uri, monitor)
-			c := orderConfig()[0]
-			c.Options = &mdbmv.Options{PoisonRetries: sourceInt(3), RetryMinMs: sourceInt(1), RetryMaxMs: sourceInt(5)}
+			db, ctx := setupFixture(t, uri, nil)
+			c := oversizedConfig(t, ctx, db)
 			if err := mdbmv.Setup(ctx, db, []mdbmv.Config{c}); err != nil {
 				t.Fatal(err)
 			}
-			tenure := acquireTestTenure(t, ctx, newTestWriter(t, db, c), "poison-infrastructure")
-			// Register cleanup before fault injection in command callbacks.
-			configureWriterFailure(t, ctx, db, "off", bson.D{})
-			armed.Store(true)
-			if err := tenure.Apply(ctx, []bson.RawValue{rawID(t, 1)}, bson.Timestamp{}); err == nil {
-				t.Fatalf("expected infrastructure interruption; projection calls=%d, first injection=%v", calls.Load(), <-injectionErrors)
-			}
-			if err := tenure.Apply(ctx, []bson.RawValue{rawID(t, 1)}, bson.Timestamp{}); err != nil {
-				t.Fatal(err)
-			}
-			for range 4 {
-				if err := <-injectionErrors; err != nil {
+			tenure := acquireTestTenure(t, ctx, newTestWriter(t, db, c), "replay")
+			var original bson.Raw
+			for _, id := range []any{int32(1), int32(1), int64(1)} {
+				if err := tenure.Apply(ctx, []bson.RawValue{rawID(t, id)}, bson.Timestamp{}); err != nil {
 					t.Fatal(err)
 				}
+				var dead bson.Raw
+				if err := db.Collection("_mv_dead_letters").FindOne(ctx, bson.D{{Key: "sourceId", Value: id}}).Decode(&dead); err != nil {
+					t.Fatal(err)
+				}
+				assertBSON(t, dead.Lookup("attempts"), int64(1))
+				if original == nil {
+					original = dead
+				}
 			}
-			var dead bson.Raw
-			if err := db.Collection("_mv_dead_letters").FindOne(ctx, bson.D{}).Decode(&dead); err != nil {
-				t.Fatal("infrastructure reset poison counter", err)
+			if deadLetterCount(t, ctx, db, bson.D{}) != 2 {
+				t.Fatal("raw numeric episodes conflated or replay duplicated records")
 			}
-			assertBSON(t, dead.Lookup("attempts"), int64(3))
-			if calls.Load() != 4 {
-				t.Fatal("infrastructure counted as poison or reset progress", calls.Load())
+			if _, err := db.Collection("customers").UpdateOne(ctx, bson.D{}, bson.D{{Key: "$set", Value: bson.D{{Key: "name", Value: "fixed"}}}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := tenure.Apply(ctx, []bson.RawValue{rawID(t, int64(1))}, bson.Timestamp{}); err != nil {
+				t.Fatal(err)
+			}
+			if deadLetterCount(t, ctx, db, bson.D{{Key: "resolved", Value: true}}) != 2 {
+				t.Fatal("numeric-equivalent success left unresolved episode")
+			}
+			if _, err := db.Collection("customers").UpdateOne(ctx, bson.D{}, bson.D{{Key: "$set", Value: bson.D{{Key: "name", Value: strings.Repeat("x", 9<<20)}}}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := tenure.Apply(ctx, []bson.RawValue{rawID(t, int32(1))}, bson.Timestamp{}); err != nil {
+				t.Fatal(err)
+			}
+			var reopened bson.Raw
+			if err := db.Collection("_mv_dead_letters").FindOne(ctx, bson.D{{Key: "_id", Value: original.Lookup("_id")}}).Decode(&reopened); err != nil {
+				t.Fatal(err)
+			}
+			assertBSON(t, reopened.Lookup("resolved"), false)
+			assertBSON(t, reopened.Lookup("firstFailureAt"), original.Lookup("firstFailureAt"))
+			assertBSON(t, reopened.Lookup("attempts"), int64(1))
+			if _, err := db.Collection("orders").DeleteOne(ctx, bson.D{{Key: "_id", Value: 1}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := tenure.Apply(ctx, []bson.RawValue{rawID(t, int64(1))}, bson.Timestamp{}); err != nil {
+				t.Fatal(err)
+			}
+			if deadLetterCount(t, ctx, db, bson.D{{Key: "resolved", Value: true}}) != 2 {
+				t.Fatal("successful deletion did not resolve both episodes")
 			}
 		})
 	}

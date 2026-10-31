@@ -150,7 +150,8 @@ func (t *Tenure) flushSource(ctx context.Context, b *sourceBuffer, state streamP
 		batch := int(min(o.FlushTransactionBatchSize, o.MaxBufferSize))
 		for start := 0; start < len(snapshot.ids); start += batch {
 			ids := snapshot.ids[start:min(len(snapshot.ids), start+batch)]
-			if err = t.retrySource(ctx, func() error { return t.applyStreamBatch(ctx, ids, snapshot.required, state) }, nil); err != nil {
+			work := t.streamWork(ids, state)
+			if err = t.retrySource(ctx, func() error { return t.applyStreamWork(ctx, work, snapshot.required) }, nil); err != nil {
 				return err
 			}
 		}
@@ -227,10 +228,7 @@ func (t *Tenure) retrySource(ctx context.Context, fn func() error, progress *sou
 // Labels win over codes. Unknown failures remain infrastructure; a singleton
 // data failure is attributed only at its projection operation.
 func classifySourceError(err error) error {
-	if err == nil {
-		return nil
-	}
-	if hasLabel(err, "TransientTransactionError") || hasLabel(err, "UnknownTransactionCommitResult") || mongo.IsNetworkError(err) || mongo.IsTimeout(err) {
+	if retryPrecedence(err) {
 		return err
 	}
 	var server mongo.ServerError
@@ -242,7 +240,7 @@ func classifySourceError(err error) error {
 			return setupError(RefreshRequired, "source history is unavailable", err)
 		}
 	}
-	for _, code := range []int{13, 18, 2, 9, 20, 22, 59, 66, 72, 73, 115, 121, 168, 260, 280, 11000, 15999, 40324} {
+	for _, code := range []int{13, 18, 2, 9, 20, 22, 59, 66, 72, 73, 115, 121, 168, 260, 280, 11000, 15999, 17124, 40324} {
 		if server.HasErrorCode(code) {
 			return setupError(StateMismatch, "source operation is unsupported or unauthorized", err)
 		}

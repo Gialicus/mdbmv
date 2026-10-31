@@ -91,7 +91,7 @@ func Repair(ctx context.Context, database *mongo.Database, config Config, repair
 			return setupError(StateMismatch, "repair requires an expired, unchanged broken lease", nil)
 		}
 		for _, identity := range actual.identities {
-			r, err := (&Tenure{writer: w}).readStreamResume(ctx, identity.Collection)
+			r, err := w.readStreamResume(ctx, identity.Collection)
 			if err != nil {
 				return err
 			}

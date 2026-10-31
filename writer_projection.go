@@ -23,11 +23,11 @@ func selectedFields(fields []string, mapping map[string]string) bson.D {
 func (w *Writer) aggregateOne(ctx context.Context, pipeline mongo.Pipeline) (bson.Raw, error) {
 	cursor, err := w.store.db.Collection(w.config.Source.Collection).Aggregate(ctx, pipeline, options.Aggregate().SetCollation(binaryCollation()).SetBatchSize(1))
 	if err != nil {
-		return nil, classifyProjectionError(err)
+		return nil, classifySourceError(err)
 	}
 	defer w.store.closeCursor(cursor)
 	if !cursor.Next(ctx) {
-		return nil, classifyProjectionError(cursor.Err())
+		return nil, classifySourceError(cursor.Err())
 	}
 	return append(bson.Raw(nil), cursor.Current...), nil
 }

@@ -33,11 +33,10 @@ type Tenure struct {
 	writer        *Writer
 	holder        string
 	fence         int64
-	lost          bool                      // protected by writer.mu
-	sourceRunning bool                      // protected by writer.mu
-	sourceCancel  context.CancelFunc        // protected by writer.mu
-	viewRun       *viewRun                  // protected by writer.mu
-	poison        map[poisonKey]poisonCount // only pending singleton failures; protected by writer.mu
+	lost          bool               // protected by writer.mu
+	sourceRunning bool               // protected by writer.mu
+	sourceCancel  context.CancelFunc // protected by writer.mu
+	viewRun       *viewRun           // protected by writer.mu
 	lookupRuns    map[string]*sourceRun
 	sourceRun     sourceRun // accessed only by the single active RunSource call
 }

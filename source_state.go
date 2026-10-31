@@ -28,8 +28,7 @@ func (t *Tenure) sourceAuthority() error {
 	}
 	return nil
 }
-func (t *Tenure) readStreamResume(ctx context.Context, collection string) (bson.Raw, error) {
-	w := t.writer
+func (w *Writer) readStreamResume(ctx context.Context, collection string) (bson.Raw, error) {
 	var r bson.Raw
 	err := w.store.db.Collection(resumesCollection).FindOne(ctx, bson.D{{Key: "viewName", Value: w.config.ViewName}, {Key: "collection", Value: collection}}, options.FindOne().SetCollation(binaryCollation())).Decode(&r)
 	if errors.Is(err, mongo.ErrNoDocuments) {
@@ -81,7 +80,7 @@ func (t *Tenure) loadStreamPosition(ctx context.Context, collection string) (str
 	if err := t.checkSourcePhase(bounded); err != nil {
 		return state, err
 	}
-	r, err := t.readStreamResume(bounded, collection)
+	r, err := t.writer.readStreamResume(bounded, collection)
 	if err != nil {
 		return state, err
 	}
@@ -98,7 +97,7 @@ func (t *Tenure) checkStreamPosition(ctx context.Context, s streamPosition) erro
 	if err := t.checkProcessingPhase(ctx, s); err != nil {
 		return err
 	}
-	r, err := t.readStreamResume(ctx, t.positionCollection(s))
+	r, err := t.writer.readStreamResume(ctx, t.positionCollection(s))
 	if err != nil {
 		return err
 	}
@@ -107,7 +106,10 @@ func (t *Tenure) checkStreamPosition(ctx context.Context, s streamPosition) erro
 	}
 	return nil
 }
-func (t *Tenure) applyStreamBatch(ctx context.Context, ids []bson.RawValue, required bson.Timestamp, state streamPosition) error {
+func (t *Tenure) streamWork(ids []bson.RawValue, state streamPosition) *documentWork {
+	return &documentWork{ids: ids, origin: t.positionCollection(state), check: func(ctx context.Context) error { return t.checkStreamPosition(ctx, state) }}
+}
+func (t *Tenure) applyStreamWork(ctx context.Context, work *documentWork, required bson.Timestamp) error {
 	w := t.writer
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -115,14 +117,9 @@ func (t *Tenure) applyStreamBatch(ctx context.Context, ids []bson.RawValue, requ
 		return err
 	}
 	w.causal = laterTimestamp(w.causal, required)
-	err := classifySourceError(t.streamBatch(ctx, ids, state))
+	err := classifySourceError(work.apply(ctx, t))
 	w.rejectIncompatible(ctx, err)
 	return err
-}
-func (t *Tenure) streamBatch(ctx context.Context, ids []bson.RawValue, state streamPosition) error {
-	return t.applyDocuments(ctx, ids, t.positionCollection(state), func(ctx context.Context) error {
-		return t.checkStreamPosition(ctx, state)
-	})
 }
 
 func (t *Tenure) checkpointStream(ctx context.Context, state streamPosition, token bson.Raw, commitID string) error {
@@ -157,7 +154,7 @@ func (t *Tenure) checkpointStream(ctx context.Context, state streamPosition, tok
 	// outside its session, adopting only this logical checkpoint's own commit ID.
 	bounded, cancel := context.WithTimeout(ctx, w.store.timeout)
 	defer cancel()
-	r, readErr := t.readStreamResume(bounded, t.positionCollection(state))
+	r, readErr := t.writer.readStreamResume(bounded, t.positionCollection(state))
 	if readErr != nil {
 		return readErr
 	}

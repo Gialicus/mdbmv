@@ -195,7 +195,7 @@ func (t *Tenure) refreshRequired(ctx context.Context) (bool, error) {
 	}
 	required := lease.Lookup("needsRefresh").Boolean() || lease.Lookup("refresh", "phase").StringValue() != "none"
 	for _, name := range observedCollections(w.config) {
-		r, err := t.readStreamResume(bounded, name)
+		r, err := t.writer.readStreamResume(bounded, name)
 		if err != nil {
 			return false, err
 		}

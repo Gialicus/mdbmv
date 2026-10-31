@@ -63,7 +63,7 @@ func (t *Tenure) prepareRefresh(ctx context.Context) (int64, bson.Timestamp, err
 		}
 		generation++
 		for _, name := range observedCollections(w.config) {
-			r, err := t.readStreamResume(ctx, name)
+			r, err := t.writer.readStreamResume(ctx, name)
 			if err != nil {
 				return err
 			}
@@ -96,7 +96,7 @@ func (t *Tenure) prepareRefresh(ctx context.Context) (int64, bson.Timestamp, err
 func (t *Tenure) persistBoundary(ctx context.Context, generation int64, boundary bson.Timestamp) error {
 	return t.refreshTransaction(ctx, generation, "preparing", func(ctx context.Context) error {
 		for _, name := range observedCollections(t.writer.config) {
-			r, err := t.readStreamResume(ctx, name)
+			r, err := t.writer.readStreamResume(ctx, name)
 			if err != nil {
 				return err
 			}
@@ -172,9 +172,8 @@ func (t *Tenure) scanRefresh(ctx context.Context, generation int64, boundary bso
 			err = w.compatible(ctx)
 		}
 		if err == nil {
-			err = t.applyDocuments(ctx, []bson.RawValue{id}, w.config.Source.Collection, func(ctx context.Context) error {
-				return t.checkRefresh(ctx, generation, phase)
-			})
+			work := documentWork{ids: []bson.RawValue{id}, origin: w.config.Source.Collection, check: func(ctx context.Context) error { return t.checkRefresh(ctx, generation, phase) }}
+			err = work.apply(ctx, t)
 		}
 		err = classifySourceError(err)
 		w.rejectIncompatible(ctx, err)
