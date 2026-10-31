@@ -5,6 +5,10 @@ Status: setup capabilities are implemented and exercised on driver v2.9.2 with M
 [writer API and limits](writer.md). Ticket 04 adds verified source streams, bounded buffers and prefix checkpoints;
 [source processing](source.md). Lookup streams and full refresh are implemented; ticket 07 adds origin-aware
 isolation, dead letters and offline repair. [Setup API and tested mappings](setup.md).
+Ticket 08 verifies automatic renewal, Engine lifecycle, cached health, observer
+delivery and bounded shutdown; see [lifecycle](lifecycle.md). Ticket 09 provides
+the [three-voter deployment harness](deployment-testing.md); active Engine
+election/rolling-patch acceptance remains pending.
 
 ## Version selection and support policy
 

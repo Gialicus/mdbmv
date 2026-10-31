@@ -2,7 +2,7 @@
 
 **Status:** claimed
 
-**Contract:** [spec.md](../../../../spec.md), revision 2.
+**Contract:** [spec.md](../../../spec.md), revision 2.
 
 **Blocked by:** 08.
 

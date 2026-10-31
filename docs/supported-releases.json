@@ -1,5 +1,5 @@
 {
-  "status": "development-setup-writer-and-source-tested",
+  "status": "development-engine-tested-deployment-conformance-pending",
   "specificationRevision": 2,
   "targetedServerFamilies": [
     "8.0"
@@ -25,16 +25,16 @@
     {
       "serverVersion": "8.0.32",
       "topology": "replicaSet",
-      "scope": "ticket02 setup; single node; authenticated and unauthenticated; ticket03 writer (unauthenticated); ticket04 source streams and checkpoints"
+      "scope": "tickets02-08: setup, writer, source/lookup streams, refresh, dead letters, offline repair, Engine lifecycle/health/shutdown; single node; setup additionally authenticated"
     },
     {
       "serverVersion": "8.0.32",
       "topology": "shardedThroughMongos",
-      "scope": "ticket02 setup; single shard and config member; ticket03 writer with unsharded and ranged-_id sharded inputs; ticket04 source streams/checkpoints and a physical causal-pause test across two shards"
+      "scope": "tickets02-08: setup, writer, source/lookup streams, refresh, dead letters, offline repair, Engine lifecycle/health/shutdown; two single-member shards and one config member; writer with ranged-_id sharded inputs; physical causal-shard pause"
     }
   ],
   "runtimeReleaseAllowlist": [
     "8.0"
   ],
-  "notes": "Runtime allowlist covers Setup, the manually driven fenced Writer and the per-tenure source processor on MongoDB 8.0.32. This is not full-engine certification: lookup streams, refresh, lifecycle, failover, rolling patches and remaining scenarios require tickets 05–09. Future families require explicit testing; startup performs no external lifecycle lookup."
+  "notes": "Tickets02-08 acceptance is recorded in docs/conformance.md. This is not full conformance: active Engine stepdown/rolling-patch and final sharded deployment scenarios remain ticket09. The separate three-voter harness smoke-tested 8.0.16 to 8.0.32 without an active Engine, which does not certify either patch for DEPLOY-01. Future families require explicit testing; startup performs no external lifecycle lookup."
 }

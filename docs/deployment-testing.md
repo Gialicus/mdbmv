@@ -67,11 +67,6 @@ causal-pause, transaction and fencing tests. The current writer-only sharded
 test does not alone establish this final deployment obligation. See
 [scenario evidence](conformance.md).
 
-The proposed public test boundaries are Engine Start/Stop/Health and observable
-MongoDB output, with external harness fault controls. New tests await the TDD
-boundary confirmation requested for ticket 09. Existing fixtures and tests are
-unchanged.
-
 ## Runtime and operator documentation
 
 The implementation targets only the explicit 8.0 allowlist. The
