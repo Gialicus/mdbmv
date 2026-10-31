@@ -21,6 +21,10 @@ func (t *Tenure) Renew(ctx context.Context, summary LeaseSummary) error {
 		return t.lostError()
 	}
 	set := bson.D{{Key: "expiresAt", Value: w.expiry()}, {Key: "lastHeartbeatAt", Value: "$$NOW"}, {Key: "updatedAt", Value: "$$NOW"}, {Key: "holderReady", Value: summary.Ready}, {Key: "workPending", Value: summary.WorkPending}, {Key: "progressExpected", Value: summary.ProgressExpected}}
+	if t.runtime != nil && summary.ProgressExpected {
+		// A newly runnable window must not inherit an idle item's old timestamp.
+		set = append(set, bson.E{Key: "lastProgressAt", Value: bson.D{{Key: "$cond", Value: bson.A{"$progressExpected", "$lastProgressAt", "$$NOW"}}}})
+	}
 	if t.viewRun != nil {
 		// Run owns baseline completeness. A caller's cached summary cannot make
 		// a partially rebuilt view ready, including across refresh transitions.
@@ -30,6 +34,18 @@ func (t *Tenure) Renew(ctx context.Context, summary LeaseSummary) error {
 			}
 		}
 	}
+	if t.runtime != nil {
+		age := bson.D{{Key: "$subtract", Value: bson.A{"$$NOW", "$lastProgressAt"}}}
+		overdue := bson.D{{Key: "$gte", Value: bson.A{age, max(2*w.config.Options.LockRenewIntervalMs, 2*w.config.Options.OperationTimeoutMs)}}}
+		stalled := bson.D{{Key: "$and", Value: bson.A{"$progressExpected", summary.ProgressExpected, overdue}}}
+		safe := bson.D{{Key: "$not", Value: bson.A{stalled}}}
+		for i := range set {
+			if set[i].Key == "holderReady" {
+				set[i].Value = bson.D{{Key: "$and", Value: bson.A{set[i].Value, safe}}}
+			}
+		}
+	}
+
 	return t.updateLease(ctx, true, mongo.Pipeline{bson.D{{Key: "$set", Value: set}}})
 }
 

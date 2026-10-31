@@ -91,7 +91,7 @@ func (t *Tenure) lookupEpoch(ctx context.Context, state streamPosition, progress
 	default:
 	}
 	defer func() {
-		cleanup, done := context.WithTimeout(context.Background(), w.store.timeout)
+		cleanup, done := t.cleanupContext()
 		defer done()
 		stream.Close(cleanup)
 	}()
@@ -161,7 +161,7 @@ func (t *Tenure) enumerateLookup(ctx context.Context, state streamPosition, id b
 		return err
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), w.store.timeout)
+		cleanup, cancel := t.cleanupContext()
 		defer cancel()
 		session.EndSession(cleanup)
 	}()
@@ -175,17 +175,22 @@ func (t *Tenure) enumerateLookup(ctx context.Context, state streamPosition, id b
 		return err
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), w.store.timeout)
+		cleanup, cancel := t.cleanupContext()
 		defer cancel()
-		cursor.Close(cleanup)
+		t.cleanupError(cursor.Close(cleanup))
 	}()
+	t.streamRuntime(state.collection, func(r *runtimeStream) { r.pending = cursor.RemainingBatchLength() })
 	for {
 		bounded, cancel = context.WithTimeout(sc, w.store.timeout)
 		next := cursor.Next(bounded)
 		cancel()
 		if !next {
+			if cursor.Err() == nil {
+				t.runtimeEvent("fanout_completed", state.collection, "", 0)
+			}
 			return cursor.Err()
 		}
+		t.streamRuntime(state.collection, func(r *runtimeStream) { r.pending = 1 + cursor.RemainingBatchLength() })
 		id := cursor.Current.Lookup("_id")
 		if id.Type == 0 {
 			return setupError(StateMismatch, "fan-out source ID missing", nil)
@@ -206,6 +211,8 @@ func (t *Tenure) enumerateLookup(ctx context.Context, state streamPosition, id b
 		if err != nil {
 			return err
 		}
+		t.streamRuntime(state.collection, func(r *runtimeStream) { r.pending = cursor.RemainingBatchLength() })
+		t.runtimeEvent("fanout_block", state.collection, "fanout_ids_total", 1)
 	}
 }
 

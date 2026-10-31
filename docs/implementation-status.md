@@ -11,7 +11,8 @@ resolved with source processing and prefix checkpoints; see [source scope](sourc
 from per-collection checkpoints. Ticket 06 is resolved with full baseline scan,
 reconciliation, finite catch-up and whole-view history recovery through
 `Run` / `Refresh`; see [refresh scope](refresh.md). Ticket 07 is resolved with singleton isolation, durable dead letters and explicit
-offline repair; see [failure handling](errors.md). Tickets 08–09 remain pending;
+offline repair; see [failure handling](errors.md). Ticket 08 adds lifecycle, cached health and observer delivery and is under
+final verification; ticket 09 remains pending;
 full engine conformance is not claimed.
 
 ## Verified environment
@@ -80,4 +81,4 @@ Unknown server failures remain infrastructure; no unsafe UnknownDocument
 attribution or synthetic poisonRetries coverage is claimed. Offline repair
 requires an explicit expected fence, validates complete compatibility, resets
 all streams atomically and preserves locally sticky failures. A new Writer/Run
-must complete a new baseline. Lifecycle/health/observer remain ticket 08.
+must complete a new baseline. Lifecycle/health/observer are implemented by ticket 08; see [engine contract](lifecycle.md).

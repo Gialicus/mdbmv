@@ -148,6 +148,9 @@ func (t *Tenure) checkpointStream(ctx context.Context, state streamPosition, tok
 		return t.markProgress(ctx)
 	})
 	if !errors.Is(err, errSourceReopen) {
+		if err == nil {
+			t.runtimeEvent("checkpoint", state.collection, "checkpoint_total", 1)
+		}
 		return err
 	}
 	// The aborted conditional transaction proves nothing. Re-read majority state

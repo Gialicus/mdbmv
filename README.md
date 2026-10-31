@@ -12,7 +12,8 @@ Ticket status and test evidence, rather than this plan, determine completion.
 Implemented slices cover configuration validation, canonical fingerprints, and
 database setup, fenced leases, transactional materialization and a bounded source
 stream with durable prefix checkpoints. Lookup streams and full refresh are implemented; document isolation, dead letters and explicit offline repair are implemented;
-engine lifecycle remains in progress.
+engine lifecycle, conservative cached health and bounded shutdown are implemented.
+Deployment failover/rolling-upgrade conformance remains ticket 09.
 
 ```go
 configs, err := mdbmv.ParseConfigs([]byte(`[
@@ -35,6 +36,11 @@ initializes each view atomically. It launches no processing tasks and leaves
 the caller’s client open. See [setup](docs/setup.md) for the API, permissions,
 compatibility policy, and limits.
 
+The [engine API](docs/lifecycle.md) owns setup, acquisition, renewal, recovery,
+refresh serialization and shutdown. Its zero value supports `Start`, `Stop`,
+`RefreshFullView` and cached `Health`. The optional observer uses bounded,
+best-effort delivery.
+
 The [fenced writer API](docs/writer.md) acquires renewable leases and applies
 bounded current-state batches with lossless BSON IDs and causal ordering. It
 launches no background tasks; callers drive renewal and batches.
@@ -50,8 +56,8 @@ The complete engine contract requires MongoDB 8.0, a replica set or mongos,
 exclusive ownership of output/internal collections, renewable fenced leases,
 and majority-durable transactional updates. It provides eventual consistency;
 full refreshes are visible incrementally. Durably dead-lettered documents are
-an observable exception to completeness. These are the target guarantees, not
-claims about the current implementation.
+an observable exception to completeness. Conformance evidence and the remaining deployment scenarios are tracked in
+[scenario evidence](docs/conformance.md).
 
 ## Local verification
 

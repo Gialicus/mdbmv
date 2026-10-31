@@ -90,6 +90,9 @@ func (t *Tenure) prepareRefresh(ctx context.Context) (int64, bson.Timestamp, err
 		return err
 	})
 	// transaction remembers the acknowledged prepare session's operationTime.
+	if err == nil {
+		t.runtimeEvent("refresh_phase", "", "refresh_total", 1)
+	}
 	return generation, w.causal, err
 }
 
@@ -125,6 +128,11 @@ func (t *Tenure) setRefreshPhase(ctx context.Context, phase string, boundary *bs
 	if err == nil && result.MatchedCount != 1 {
 		return t.lostError()
 	}
+	if err == nil {
+		if t.runtime != nil {
+			t.runtime.emit(Event{Kind: "refresh_phase", ViewName: t.writer.config.ViewName, Phase: phase})
+		}
+	}
 	return err
 }
 
@@ -138,7 +146,7 @@ func (t *Tenure) scanRefresh(ctx context.Context, generation int64, boundary bso
 		return err
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), w.store.timeout)
+		cleanup, cancel := t.cleanupContext()
 		defer cancel()
 		session.EndSession(cleanup)
 	}()
@@ -157,9 +165,9 @@ func (t *Tenure) scanRefresh(ctx context.Context, generation int64, boundary bso
 		return err
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), w.store.timeout)
+		cleanup, cancel := t.cleanupContext()
 		defer cancel()
-		cursor.Close(cleanup)
+		t.cleanupError(cursor.Close(cleanup))
 	}()
 	for {
 		bounded, cancel = context.WithTimeout(sc, w.store.timeout)

@@ -30,6 +30,7 @@ type Writer struct {
 // Tenure is an immutable holder/fence pair with locally revocable authority.
 // A lost tenure cannot be reused, even if the same holder reacquires the lease.
 type Tenure struct {
+	runtime       *runtimeView
 	writer        *Writer
 	holder        string
 	fence         int64
@@ -233,6 +234,11 @@ func (w *Writer) acquisitionFilter() bson.D {
 // revoke is called under writer.mu; cancellation wakes capacity and idle waits.
 func (t *Tenure) revoke() {
 	t.lost = true
+	if t.runtime != nil {
+		t.runtime.mu.Lock()
+		t.runtime.authorized = false
+		t.runtime.mu.Unlock()
+	}
 	if t.sourceCancel != nil {
 		t.sourceCancel()
 	}

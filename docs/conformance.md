@@ -326,3 +326,25 @@ findings on either axis**. Final evidence follows the attribution/bounded-retry
 correction and the separately reproduced orphaned-dead-letter refresh defect;
 it is not evidence from an earlier candidate. Dedicated fixture containers and
 network are removed after validation; unrelated Docker services are untouched.
+
+
+## Ticket 08 lifecycle scenarios
+
+The public Engine API and observer boundaries were confirmed before writing
+new tests. Implementation is under final race-suite verification and review.
+All cases below run on the dedicated MongoDB 8.0.32 replica set and mongos;
+fixture absence is a skip, never acceptance evidence.
+
+| Scenario | Public-boundary test / observation |
+| --- | --- |
+| LIFE-01 | `TestEngineBeforeStartAndInvalidAdmission`, `TestEngineConcurrentStartsShareSuccessfulStartup`, `TestEngineFailedConcurrentStartupIsSharedAndStopWaits`, `TestEngineConcurrentRefreshStopAndRestartAfterDrainDeadline`: argument validation, shared startup result/failure, stop waiting startup, refresh serialization and stop admission, fresh lifecycle after failure. |
+| STOP-01 | `TestEngineRunsStopsAndRestartsBorrowedClient`, `TestEngineStopDrainsAcceptedEventsWithoutDebounce`, `TestEngineNormalStopFinishesAcceptedFanoutAndKeepsRenewal`: idle/accepted-buffer/fan-out drain, continued heartbeat, closed streams and usable client. Single-event staging bounds resident intake to one event per stream. |
+| STOP-02 | `TestEngineForcedStopDiscardsAcceptedWorkAndReplaysOnRestart`, `TestEngineConcurrentRefreshStopAndRestartAfterDrainDeadline`: discarded event stays uncheckpointed; new instance and baseline/replay recover it; failed drain permits immediate restart. |
+| STOP-03 | `TestEngineReleaseFailureReportsCleanupFailureAndKeepsClient`, `TestEngineDrainFailureWinsOverReleaseFailure`: failed conditional release, shared cleanup budget, error precedence and successful subsequent stop no-op. |
+| HEALTH-01, HEALTH-03 | `TestEngineIdleLeaderAndStandbyExpireFailedObservations`: idle readiness past stall threshold; database observation barrier expires cached readiness on both roles, nonblocking snapshots, recovery on fresh observation. |
+| HEALTH-02 | `TestEngineStandbyReportsStallWithoutStealingHealthyLease`: external holder fixture has fresh renewal, runnable flags and old server-time progress; standby exposes stall and stays NotLeader without altering holder/fence, then recovers idle health. |
+| OBS-01 | `TestEngineRunsStopsAndRestartsBorrowedClient` (panicking sink), `TestEngineObserverSaturationCannotBlockCheckpoints` (held sink and 140 committed events overflow the bounded 128-event queue): checkpoint correctness and health stay independent. |
+
+See [lifecycle API](lifecycle.md) for timeout/context, ownership, snapshot,
+freshness, resource bounds and metric semantics. Elections and rolling patch
+upgrades remain ticket 09; these tests do not claim those environments.

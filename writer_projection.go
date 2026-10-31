@@ -25,14 +25,22 @@ func (w *Writer) aggregateOne(ctx context.Context, pipeline mongo.Pipeline) (bso
 	if err != nil {
 		return nil, classifySourceError(err)
 	}
-	defer w.store.closeCursor(cursor)
+	defer func() {
+		if w.current != nil && w.current.runtime != nil {
+			cleanup, cancel := w.current.cleanupContext()
+			defer cancel()
+			w.current.cleanupError(cursor.Close(cleanup))
+		} else {
+			w.store.closeCursor(cursor)
+		}
+	}()
 	if !cursor.Next(ctx) {
 		return nil, classifySourceError(cursor.Err())
 	}
 	return append(bson.Raw(nil), cursor.Current...), nil
 }
 
-func (w *Writer) materialize(ctx context.Context, id bson.RawValue) error {
+func (w *Writer) materialize(ctx context.Context, id bson.RawValue, resolved *int64) error {
 	// Explicit equality keeps embedded BSON IDs opaque to query syntax.
 	match := bson.D{{Key: "$match", Value: bson.D{{Key: "_id", Value: bson.D{{Key: "$eq", Value: id}}}}}}
 	fields := append(bson.D{{Key: "_id", Value: 1}}, selectedFields(w.config.Source.Fields, w.config.Source.FieldMapping)...)
@@ -108,6 +116,9 @@ func (w *Writer) materialize(ctx context.Context, id bson.RawValue) error {
 			return classifyInternalError(err)
 		}
 	}
-	_, err = w.store.db.Collection(deadLettersCollection).UpdateMany(ctx, bson.D{{Key: "viewName", Value: w.config.ViewName}, {Key: "sourceId", Value: bson.D{{Key: "$eq", Value: id}}}, {Key: "resolved", Value: false}}, mongo.Pipeline{bson.D{{Key: "$set", Value: bson.D{{Key: "resolved", Value: true}, {Key: "resolvedAt", Value: "$$NOW"}}}}}, options.UpdateMany().SetCollation(binaryCollation()))
+	result, err := w.store.db.Collection(deadLettersCollection).UpdateMany(ctx, bson.D{{Key: "viewName", Value: w.config.ViewName}, {Key: "sourceId", Value: bson.D{{Key: "$eq", Value: id}}}, {Key: "resolved", Value: false}}, mongo.Pipeline{bson.D{{Key: "$set", Value: bson.D{{Key: "resolved", Value: true}, {Key: "resolvedAt", Value: "$$NOW"}}}}}, options.UpdateMany().SetCollation(binaryCollation()))
+	if err == nil {
+		*resolved += result.ModifiedCount
+	}
 	return classifyInternalError(err)
 }

@@ -21,7 +21,7 @@ func (t *Tenure) transaction(parent context.Context, work func(context.Context) 
 	}
 	defer func() {
 		// Cancellation of the work context does not cancel cleanup.
-		cleanup, done := context.WithTimeout(context.Background(), w.store.timeout)
+		cleanup, done := t.cleanupContext()
 		defer done()
 		_ = s.AbortTransaction(cleanup)
 		w.remember(s)

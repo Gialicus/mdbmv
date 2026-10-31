@@ -36,7 +36,7 @@ func failureEpisode(view, collection string, id bson.RawValue, class string) str
 // aborted. Its phase check must also guard this separate successful transaction.
 func (t *Tenure) deadLetter(ctx context.Context, id bson.RawValue, origin, class string, attempts int64, check func(context.Context) error) error {
 	w := t.writer
-	return t.transaction(ctx, func(ctx context.Context) error {
+	err := t.transaction(ctx, func(ctx context.Context) error {
 		if check != nil {
 			if err := check(ctx); err != nil {
 				return err
@@ -57,6 +57,10 @@ func (t *Tenure) deadLetter(ctx context.Context, id bson.RawValue, origin, class
 		}
 		return t.markProgress(ctx)
 	})
+	if err == nil {
+		t.runtimeEvent("dead_letter", origin, "dead_letter_total", 1)
+	}
+	return err
 }
 
 // apply runs under writer.mu for each bounded transaction attempt. Retry waits
@@ -88,6 +92,7 @@ func (work *documentWork) applyIDs(ctx context.Context, t *Tenure, ids []bson.Ra
 }
 
 func (work *documentWork) materialize(ctx context.Context, t *Tenure, ids []bson.RawValue) error {
+	var resolved int64
 	err := t.transaction(ctx, func(ctx context.Context) error {
 		if work.check != nil {
 			if err := work.check(ctx); err != nil {
@@ -95,12 +100,15 @@ func (work *documentWork) materialize(ctx context.Context, t *Tenure, ids []bson
 			}
 		}
 		for _, id := range ids {
-			if err := t.writer.materialize(ctx, id); err != nil {
+			if err := t.writer.materialize(ctx, id, &resolved); err != nil {
 				return err
 			}
 		}
 		return t.markProgress(ctx)
 	})
+	if err == nil && resolved > 0 {
+		t.runtimeEvent("dead_letter_resolved", work.origin, "", resolved)
+	}
 	if t.lost || err == nil {
 		return err
 	}

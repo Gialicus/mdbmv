@@ -14,13 +14,14 @@ import (
 // including maxInFlightEvents=1. io serializes cursor polling with intake freeze;
 // no capacity wait holds it, and materialization never holds it.
 type stagedStream struct {
-	io       sync.Mutex
-	cursor   *mongo.ChangeStream
-	state    streamPosition
-	events   chan *stagedEvent
-	paused   bool
-	resume   chan struct{}
-	progress *sourceRun
+	io         sync.Mutex
+	cursor     *mongo.ChangeStream
+	state      streamPosition
+	events     chan *stagedEvent
+	paused     bool
+	resume     chan struct{}
+	intakeDone chan struct{}
+	progress   *sourceRun
 }
 type stagedEvent struct {
 	id       bson.RawValue
@@ -33,6 +34,7 @@ type stagedEvent struct {
 func (t *Tenure) viewEpoch(parent context.Context, refresh bool, completed chan<- error) (result error) {
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
+	var readers sync.WaitGroup
 	var streams []*stagedStream
 	var failureMu sync.Mutex
 	var failure error
@@ -46,8 +48,15 @@ func (t *Tenure) viewEpoch(parent context.Context, refresh bool, completed chan<
 		cancel()
 		workers.Wait()
 		for _, s := range streams {
-			cleanup, done := context.WithTimeout(context.Background(), t.writer.store.timeout)
-			s.cursor.Close(cleanup)
+			cleanup, done := t.cleanupContext()
+			t.cleanupError(s.cursor.Close(cleanup))
+			t.streamRuntime(s.state.collection, func(r *runtimeStream) {
+				r.open = false
+				r.pending = 0
+				r.inFlight = 0
+				r.fanout = false
+				r.runnable = false
+			})
 			done()
 		}
 		failureMu.Lock()
@@ -59,6 +68,11 @@ func (t *Tenure) viewEpoch(parent context.Context, refresh bool, completed chan<
 		return err
 	}
 	refresh = refresh || required
+	if t.runtime != nil {
+		t.runtime.mu.Lock()
+		t.runtime.refreshing = refresh
+		t.runtime.mu.Unlock()
+	}
 	var generation int64
 	if refresh {
 		var boundary bson.Timestamp
@@ -91,11 +105,16 @@ func (t *Tenure) viewEpoch(parent context.Context, refresh bool, completed chan<
 				t.lookupRuns[name] = progress
 			}
 		}
-		s := &stagedStream{cursor: cursor, state: state, events: make(chan *stagedEvent, 1), progress: progress}
+		s := &stagedStream{cursor: cursor, state: state, events: make(chan *stagedEvent, 1), progress: progress, intakeDone: make(chan struct{})}
 		streams = append(streams, s)
+		t.streamRuntime(name, func(r *runtimeStream) { r.open = true; r.generation = state.generation })
+		t.runtimeEvent("stream_reopen", name, "", 0)
 		workers.Add(1)
+		readers.Add(1)
 		go func() {
 			defer workers.Done()
+			defer readers.Done()
+			defer close(s.intakeDone)
 			if err := t.stageEvents(ctx, s); err != nil {
 				fail(err)
 			}
@@ -150,6 +169,11 @@ func (t *Tenure) viewEpoch(parent context.Context, refresh bool, completed chan<
 			s.io.Unlock()
 		}
 	}
+	if t.runtime != nil {
+		t.runtime.mu.Lock()
+		t.runtime.refreshing = false
+		t.runtime.mu.Unlock()
+	}
 	if completed != nil {
 		completed <- nil
 	}
@@ -164,14 +188,30 @@ func (t *Tenure) viewEpoch(parent context.Context, refresh bool, completed chan<
 						fail(err)
 						return
 					}
+				case <-s.intakeDone:
+					// Intake has stopped; only accepted events are drain work.
+					select {
+					case event := <-s.events:
+						if err := t.applyStaged(ctx, s, event, false); err != nil {
+							fail(err)
+						}
+					default:
+					}
+					return
 				case <-ctx.Done():
 					return
 				}
 			}
 		}()
 	}
-	<-ctx.Done()
-	return ctx.Err()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.drainSignal():
+		readers.Wait()
+		workers.Wait()
+		return errViewDrained
+	}
 }
 
 func (t *Tenure) epochPosition(ctx context.Context, name string, generation int64) (streamPosition, error) {
@@ -192,13 +232,22 @@ func (t *Tenure) epochPosition(ctx context.Context, name string, generation int6
 
 func (t *Tenure) stageEvents(ctx context.Context, s *stagedStream) error {
 	for ctx.Err() == nil {
+		if t.draining() {
+			return nil
+		}
 		s.io.Lock()
+		if t.draining() {
+			s.io.Unlock()
+			return nil
+		}
 		if s.paused {
 			resume := s.resume
 			s.io.Unlock()
 			select {
 			case <-resume:
 				continue
+			case <-t.drainSignal():
+				return nil
 			case <-ctx.Done():
 				return ctx.Err()
 			}
@@ -218,6 +267,11 @@ func (t *Tenure) stageEvents(ctx context.Context, s *stagedStream) error {
 			}
 			continue
 		}
+		if t.draining() {
+			s.cursor.Current = nil
+			s.io.Unlock()
+			return nil
+		}
 		id, token, required, err := parseSourceEvent(s.cursor.Current)
 		if err != nil {
 			s.io.Unlock()
@@ -226,10 +280,18 @@ func (t *Tenure) stageEvents(ctx context.Context, s *stagedStream) error {
 		id.Value = append([]byte(nil), id.Value...)
 		event := &stagedEvent{id: id, token: append(bson.Raw(nil), token...), required: required, accepted: time.Now(), done: make(chan struct{})}
 		s.cursor.Current = nil
+		t.streamRuntime(s.state.collection, func(r *runtimeStream) {
+			r.inFlight = 1
+			if s.state.collection == t.writer.config.Source.Collection {
+				r.pending = 1
+			}
+		})
 		s.events <- event
 		s.io.Unlock()
 		select {
 		case <-event.done:
+		case <-t.drainSignal():
+			return nil
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -241,11 +303,20 @@ func (t *Tenure) applyStaged(ctx context.Context, s *stagedStream, event *staged
 		timer := time.NewTimer(time.Until(sourceEligible(event.accepted, event.accepted, s.progress.completed, t.writer.config.Options)))
 		select {
 		case <-timer.C:
+		case <-t.drainSignal():
+			timer.Stop()
 		case <-ctx.Done():
 			timer.Stop()
 			return ctx.Err()
 		}
 	}
+	t.streamRuntime(s.state.collection, func(r *runtimeStream) {
+		if s.state.collection == t.writer.config.Source.Collection {
+			r.pending = 1
+		}
+		r.runnable = true
+		r.fanout = s.state.collection != t.writer.config.Source.Collection
+	})
 	retry := func(work func() error) error {
 		// Catch-up belongs to the bounded refresh attempt; the outer coordinator
 		// restarts the whole protocol on failure. Ordinary intake retains its event.
@@ -271,6 +342,7 @@ func (t *Tenure) applyStaged(ctx context.Context, s *stagedStream, event *staged
 	s.state.revision++
 	s.progress.completed = time.Now()
 	s.progress.checkpoints++
+	t.streamRuntime(s.state.collection, func(r *runtimeStream) { r.inFlight = 0; r.pending = 0; r.fanout = false; r.runnable = false })
 	s.io.Lock()
 	close(event.done)
 	s.io.Unlock()

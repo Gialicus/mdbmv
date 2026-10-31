@@ -137,10 +137,12 @@ func (s *setupDatabase) prepare(ctx context.Context, normalized []NormalizedConf
 }
 
 type setupDatabase struct {
-	db         *mongo.Database
-	timeout    time.Duration
-	sharded    bool
-	joinFields map[string][]string
+	closeContext  func() (context.Context, context.CancelFunc)
+	recordCleanup func(error)
+	db            *mongo.Database
+	timeout       time.Duration
+	sharded       bool
+	joinFields    map[string][]string
 }
 
 func joinFields(configs []NormalizedConfig) map[string][]string {

@@ -210,17 +210,32 @@ func (t *Tenure) retrySource(ctx context.Context, fn func() error, progress *sou
 			}
 			return setupError(BrokenView, "CounterExhausted", nil)
 		}
-		if (attempt+1)%o.FlushAttemptLimit == 0 {
-			timer := time.NewTimer(time.Duration(o.RetryMaxMs) * time.Millisecond)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return ctx.Err()
-			case <-timer.C:
+		if t.runtime != nil {
+			t.runtime.mu.Lock()
+			t.runtime.retrying++
+			t.runtime.mu.Unlock()
+		}
+		waitErr := func() error {
+			if t.runtime != nil {
+				defer func() { t.runtime.mu.Lock(); t.runtime.retrying--; t.runtime.mu.Unlock() }()
 			}
-			attempt = -1
-		} else if err = writerBackoff(ctx, o, attempt); err != nil {
-			return err
+			if (attempt+1)%o.FlushAttemptLimit == 0 {
+				t.runtimeEvent("retry_exhausted", "", "retry_round_total", 1)
+				timer := time.NewTimer(time.Duration(o.RetryMaxMs) * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return ctx.Err()
+				case <-timer.C:
+				}
+				attempt = -1
+			} else if err = writerBackoff(ctx, o, attempt); err != nil {
+				return err
+			}
+			return nil
+		}()
+		if waitErr != nil {
+			return waitErr
 		}
 	}
 }

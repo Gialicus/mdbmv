@@ -35,9 +35,12 @@ func (s *setupDatabase) operation(ctx context.Context, fn func(context.Context) 
 }
 
 func (s *setupDatabase) closeCursor(cursor *mongo.Cursor) {
-	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
+	ctx, cancel := s.cleanupContext()
 	defer cancel()
-	_ = cursor.Close(ctx)
+	err := cursor.Close(ctx)
+	if s.recordCleanup != nil {
+		s.recordCleanup(err)
+	}
 }
 
 func transactionOptions() *options.TransactionOptionsBuilder {
@@ -59,7 +62,7 @@ func (s *setupDatabase) transaction(ctx context.Context, fn func(context.Context
 			err = session.CommitTransaction(sessionCtx)
 		}
 		if err != nil {
-			cleanup, cancel := context.WithTimeout(context.Background(), s.timeout)
+			cleanup, cancel := s.cleanupContext()
 			defer cancel()
 			_ = session.AbortTransaction(cleanup)
 		}
@@ -242,4 +245,11 @@ func (s *setupDatabase) initialize(ctx context.Context, v setupView) error {
 		return readErr
 	}
 	return setupError(SetupFailed, "cannot initialize durable state", err)
+}
+
+func (s *setupDatabase) cleanupContext() (context.Context, context.CancelFunc) {
+	if s.closeContext != nil {
+		return s.closeContext()
+	}
+	return context.WithTimeout(context.Background(), s.timeout)
 }

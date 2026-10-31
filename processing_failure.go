@@ -9,7 +9,7 @@ import (
 // cancellation errors. History loss likewise takes precedence over a reopen
 // that would otherwise retry the same expired positions.
 func processingFailurePriority(err error) int {
-	if err == nil {
+	if err == nil || errors.Is(err, errViewDrained) {
 		return 0
 	}
 	if errors.Is(err, errGuardExhausted) {

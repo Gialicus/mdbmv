@@ -8,6 +8,8 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
+var errViewDrained = errors.New("accepted view work drained")
+
 type refreshRequest struct{ result chan error }
 type viewRun struct {
 	requests chan refreshRequest
@@ -18,7 +20,7 @@ type viewRun struct {
 // It owns refresh/recovery and workers; the caller still owns lease renewal.
 // Cancellation joins every worker. The borrowed MongoDB client stays open.
 func (t *Tenure) Run(ctx context.Context) error {
-	return t.processStreams(ctx, func(ctx context.Context) error {
+	err := t.processStreams(ctx, func(ctx context.Context) error {
 		run := &viewRun{requests: make(chan refreshRequest), done: make(chan struct{})}
 		t.writer.mu.Lock()
 		t.viewRun = run
@@ -27,6 +29,9 @@ func (t *Tenure) Run(ctx context.Context) error {
 		var pending *refreshRequest
 		var attempt int64
 		for {
+			if t.draining() && pending == nil {
+				return errViewDrained
+			}
 			var err error
 			epochCtx, cancel := context.WithCancel(ctx)
 			done := make(chan error, 1)
@@ -73,6 +78,15 @@ func (t *Tenure) Run(ctx context.Context) error {
 						attempt = 0
 					default:
 					}
+					if errors.Is(err, errViewDrained) {
+						return errViewDrained
+					}
+					if t.draining() {
+						if err == nil {
+							err = setupError(RefreshFailed, "epoch stopped during drain", nil)
+						}
+						return err
+					}
 					err = classifySourceError(err)
 					if errors.Is(err, errGuardExhausted) {
 						err = t.refreshCounterFailure(ctx)
@@ -104,15 +118,22 @@ func (t *Tenure) Run(ctx context.Context) error {
 								pending.result <- setupError(RefreshFailed, "refresh retry round exhausted", err)
 								pending = nil
 							}
-							timer := time.NewTimer(time.Duration(t.writer.config.Options.RetryMaxMs) * time.Millisecond)
-							select {
-							case <-timer.C:
-							case <-ctx.Done():
-								timer.Stop()
-								return ctx.Err()
+							t.runtimeEvent("retry_exhausted", "", "retry_round_total", 1)
+							waitErr := t.runtimeRetry(func() error {
+								timer := time.NewTimer(time.Duration(t.writer.config.Options.RetryMaxMs) * time.Millisecond)
+								select {
+								case <-timer.C:
+								case <-ctx.Done():
+									timer.Stop()
+									return ctx.Err()
+								}
+								return nil
+							})
+							if waitErr != nil {
+								return waitErr
 							}
 							attempt = 0
-						} else if delayErr := writerBackoff(ctx, t.writer.config.Options, attempt-1); delayErr != nil {
+						} else if delayErr := t.runtimeRetry(func() error { return writerBackoff(ctx, t.writer.config.Options, attempt-1) }); delayErr != nil {
 							return delayErr
 						}
 					}
@@ -131,6 +152,13 @@ func (t *Tenure) Run(ctx context.Context) error {
 			}
 		}
 	})
+	if errors.Is(err, errViewDrained) {
+		if t.runtime != nil {
+			t.runtime.drainOnce.Do(func() { close(t.runtime.drained) })
+		}
+		return nil
+	}
+	return err
 }
 
 func (t *Tenure) refreshCounterFailure(ctx context.Context) error {
