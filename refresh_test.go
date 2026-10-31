@@ -9,7 +9,6 @@ import (
 	"math"
 	"mdbmv"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -118,25 +117,8 @@ func awaitRefresh(t *testing.T, ctx context.Context, db *mongo.Database) {
 func TestRefreshConcurrentRequestsEachComplete(t *testing.T) {
 	for _, uri := range integrationURIs(t) {
 		t.Run(uri, func(t *testing.T) {
-			reached := make(chan struct{}, 1)
-			release := make(chan struct{})
-			var once sync.Once
-			defer once.Do(func() { close(release) })
-			var scans atomic.Int32
-			monitor := &event.CommandMonitor{Started: func(ctx context.Context, e *event.CommandStartedEvent) {
-				if e.CommandName != "find" {
-					return
-				}
-				name, _ := e.Command.Lookup("find").StringValueOK()
-				if name != "orders" || e.Command.Lookup("sort", "_id").Type == 0 || scans.Add(1) != 2 {
-					return
-				}
-				reached <- struct{}{}
-				select {
-				case <-release:
-				case <-ctx.Done():
-				}
-			}}
+			monitor, reached, resume := refreshScanBarrier("orders", 2)
+			defer resume()
 			db, ctx := setupFixture(t, uri, monitor)
 			config := orderConfig()[0]
 			if err := mdbmv.Setup(ctx, db, []mdbmv.Config{config}); err != nil {
@@ -159,7 +141,7 @@ func TestRefreshConcurrentRequestsEachComplete(t *testing.T) {
 				t.Fatalf("first request ended while scan was blocked: %v", err)
 			case <-time.After(100 * time.Millisecond):
 			}
-			once.Do(func() { close(release) })
+			resume()
 			for _, done := range []chan error{first, second} {
 				select {
 				case err := <-done:
@@ -338,25 +320,8 @@ func TestRefreshCounterExhaustionFailsClosed(t *testing.T) {
 func TestRefreshCanceledWaiterReportsFailureAndRunFinishesRebuild(t *testing.T) {
 	for _, uri := range integrationURIs(t) {
 		t.Run(uri, func(t *testing.T) {
-			reached := make(chan struct{}, 1)
-			release := make(chan struct{})
-			var once sync.Once
-			defer once.Do(func() { close(release) })
-			var scans atomic.Int32
-			monitor := &event.CommandMonitor{Started: func(ctx context.Context, e *event.CommandStartedEvent) {
-				if e.CommandName != "find" {
-					return
-				}
-				name, _ := e.Command.Lookup("find").StringValueOK()
-				if name != "orders" || e.Command.Lookup("sort", "_id").Type == 0 || scans.Add(1) != 2 {
-					return
-				}
-				reached <- struct{}{}
-				select {
-				case <-release:
-				case <-ctx.Done():
-				}
-			}}
+			monitor, reached, resume := refreshScanBarrier("orders", 2)
+			defer resume()
 			db, ctx := setupFixture(t, uri, monitor)
 			config := orderConfig()[0]
 			if err := mdbmv.Setup(ctx, db, []mdbmv.Config{config}); err != nil {
@@ -384,7 +349,7 @@ func TestRefreshCanceledWaiterReportsFailureAndRunFinishesRebuild(t *testing.T) 
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			once.Do(func() { close(release) })
+			resume()
 			awaitRefresh(t, ctx, db)
 			assertBSON(t, refreshLease(t, ctx, db).Lookup("refreshGeneration"), int64(2))
 		})

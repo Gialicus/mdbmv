@@ -3,7 +3,6 @@ package mdbmv_test
 import (
 	"context"
 	"errors"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -131,25 +130,8 @@ func TestRefreshInterruptedPhasesRestartWholeBaseline(t *testing.T) {
 func TestRefreshRetriesInfrastructureBeforeFailingCall(t *testing.T) {
 	for _, uri := range integrationURIs(t) {
 		t.Run(uri, func(t *testing.T) {
-			reached := make(chan struct{}, 1)
-			release := make(chan struct{})
-			var once sync.Once
-			defer once.Do(func() { close(release) })
-			var scans atomic.Int32
-			monitor := &event.CommandMonitor{Started: func(ctx context.Context, e *event.CommandStartedEvent) {
-				if e.CommandName != "find" {
-					return
-				}
-				name, _ := e.Command.Lookup("find").StringValueOK()
-				if name != "orders" || e.Command.Lookup("sort", "_id").Type == 0 || scans.Add(1) != 2 {
-					return
-				}
-				reached <- struct{}{}
-				select {
-				case <-release:
-				case <-ctx.Done():
-				}
-			}}
+			monitor, reached, resume := refreshScanBarrier("orders", 2)
+			defer resume()
 			db, ctx := setupFixture(t, uri, monitor)
 			config := orderConfig()[0]
 			config.Options = &mdbmv.Options{FlushAttemptLimit: sourceInt(2), RetryMinMs: sourceInt(1), RetryMaxMs: sourceInt(5)}
@@ -169,7 +151,7 @@ func TestRefreshRetriesInfrastructureBeforeFailingCall(t *testing.T) {
 				t.Fatal(ctx.Err())
 			}
 			configureWriterFailure(t, ctx, db, bson.D{{Key: "times", Value: 1}}, bson.D{{Key: "failCommands", Value: bson.A{"find"}}, {Key: "errorCode", Value: int32(50)}, {Key: "errorLabels", Value: bson.A{}}})
-			once.Do(func() { close(release) })
+			resume()
 			select {
 			case err := <-result:
 				if err != nil {
@@ -291,11 +273,8 @@ func TestRefreshHistoryLossRestartsAllStreamGenerations(t *testing.T) {
 func TestRefreshCatchupFailureUsesRefreshRetryBudget(t *testing.T) {
 	for _, uri := range integrationURIs(t) {
 		t.Run(uri, func(t *testing.T) {
-			reached := make(chan struct{}, 1)
-			release := make(chan struct{})
-			var once sync.Once
-			defer once.Do(func() { close(release) })
-			var scans atomic.Int32
+			scanMonitor, reached, resume := refreshScanBarrier("orders", 2)
+			defer resume()
 			var catching, armed, delivered atomic.Bool
 			injected := make(chan error, 1)
 			var db *mongo.Database
@@ -318,18 +297,7 @@ func TestRefreshCatchupFailureUsesRefreshRetryBudget(t *testing.T) {
 							}
 						}
 					}
-					if e.CommandName != "find" {
-						return
-					}
-					name, _ := e.Command.Lookup("find").StringValueOK()
-					if name != "orders" || e.Command.Lookup("sort", "_id").Type == 0 || scans.Add(1) != 2 {
-						return
-					}
-					reached <- struct{}{}
-					select {
-					case <-release:
-					case <-ctx.Done():
-					}
+					scanMonitor.Started(ctx, e)
 				},
 				Succeeded: func(ctx context.Context, e *event.CommandSucceededEvent) {
 					if e.CommandName == "aggregate" || e.CommandName == "getMore" {
@@ -376,7 +344,7 @@ func TestRefreshCatchupFailureUsesRefreshRetryBudget(t *testing.T) {
 				t.Fatal(err)
 			}
 			awaitSource(t, ctx, func() bool { return delivered.Load() })
-			once.Do(func() { close(release) })
+			resume()
 			select {
 			case err := <-injected:
 				if err != nil {

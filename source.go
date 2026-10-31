@@ -51,7 +51,19 @@ func (t *Tenure) processStreams(ctx context.Context, run func(context.Context) e
 	t.sourceRunning = true
 	t.sourceCancel = cancel
 	w.mu.Unlock()
-	defer func() { cancel(); w.mu.Lock(); t.sourceRunning = false; t.sourceCancel = nil; w.mu.Unlock() }()
+	defer func() {
+		cancel()
+		w.mu.Lock()
+		// Keep Run's reservation until terminal safety classification/persistence
+		// below has finished, so another public operation cannot enter that gap.
+		if t.viewRun != nil {
+			close(t.viewRun.done)
+			t.viewRun = nil
+		}
+		t.sourceRunning = false
+		t.sourceCancel = nil
+		w.mu.Unlock()
+	}()
 	err := run(runCtx)
 
 	w.mu.Lock()

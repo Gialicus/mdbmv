@@ -2,7 +2,6 @@ package mdbmv
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
@@ -35,15 +34,12 @@ func (t *Tenure) viewEpoch(parent context.Context, refresh bool, completed chan<
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
 	var streams []*stagedStream
-	failures := make(chan error, 1)
+	var failureMu sync.Mutex
+	var failure error
 	fail := func(err error) {
-		if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-			return
-		}
-		select {
-		case failures <- err:
-		default:
-		}
+		failureMu.Lock()
+		failure = preferProcessingFailure(failure, err)
+		failureMu.Unlock()
 		cancel()
 	}
 	defer func() {
@@ -54,13 +50,9 @@ func (t *Tenure) viewEpoch(parent context.Context, refresh bool, completed chan<
 			s.cursor.Close(cleanup)
 			done()
 		}
-		select {
-		case err := <-failures:
-			if result == nil || errors.Is(result, context.Canceled) || errors.Is(result, context.DeadlineExceeded) {
-				result = err
-			}
-		default:
-		}
+		failureMu.Lock()
+		result = preferProcessingFailure(result, failure)
+		failureMu.Unlock()
 	}()
 	required, err := t.refreshRequired(ctx)
 	if err != nil {

@@ -23,7 +23,6 @@ func (t *Tenure) Run(ctx context.Context) error {
 		t.writer.mu.Lock()
 		t.viewRun = run
 		t.writer.mu.Unlock()
-		defer func() { t.writer.mu.Lock(); t.viewRun = nil; close(run.done); t.writer.mu.Unlock() }()
 		refresh := t.writer.config.Options.FullRefreshOnLeadership
 		var pending *refreshRequest
 		var attempt int64
@@ -49,7 +48,14 @@ func (t *Tenure) Run(ctx context.Context) error {
 					refresh = false
 				case request := <-requests:
 					cancel()
-					<-done
+					retiredErr := classifySourceError(<-done)
+					if processingFailurePriority(retiredErr) == 3 {
+						if errors.Is(retiredErr, errGuardExhausted) {
+							retiredErr = t.retrySource(ctx, func() error { return errGuardExhausted }, nil)
+						}
+						request.result <- setupError(RefreshFailed, "retired stream has a safety failure", retiredErr)
+						return retiredErr
+					}
 					pending = &request
 					attempt = 0
 					refresh = true
