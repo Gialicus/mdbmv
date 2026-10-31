@@ -189,12 +189,17 @@ func (t *Tenure) refresh(ctx context.Context, shutdown <-chan struct{}) error {
 	default:
 	}
 	t.writer.mu.Lock()
-	if err := t.sourceAuthority(); err != nil {
-		t.writer.mu.Unlock()
-		return err
-	}
+	authorityErr := t.sourceAuthority()
 	run := t.viewRun
 	t.writer.mu.Unlock()
+	select {
+	case <-shutdown:
+		return setupError(ShuttingDown, "engine is stopping", nil)
+	default:
+	}
+	if authorityErr != nil {
+		return authorityErr
+	}
 	if run == nil {
 		return setupError(NotRunning, "Run must be active before Refresh", nil)
 	}

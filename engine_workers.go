@@ -49,13 +49,19 @@ func (c *engineCycle) runView(v *engineView) {
 		case err := <-runDone:
 			runCancel()
 			runDone = nil
-			if stopping || v.runtime.isDraining() {
-				v.mu.Lock()
+			terminal = v.writerFailure(err)
+			c.stopMu.Lock()
+			retiringForStop := stopRequested(c.stop)
+			v.mu.Lock()
+			if retiringForStop {
 				v.terminal = err
-				v.mu.Unlock()
-				// Renewal remains active until shutdown cancels this worker.
 			} else {
-				terminal = v.writerFailure(err)
+				v.terminal = terminal
+				v.tenure = nil
+			}
+			v.mu.Unlock()
+			c.stopMu.Unlock()
+			if !retiringForStop {
 				code := errorCode(err)
 				if terminal != nil {
 					kind := "state_failure"
@@ -65,10 +71,6 @@ func (c *engineCycle) runView(v *engineView) {
 					c.emit(Event{Kind: kind, ViewName: v.writer.config.ViewName, Outcome: string(code)})
 					c.emit(Event{Kind: "role", ViewName: v.writer.config.ViewName, Role: "broken"})
 				}
-				v.mu.Lock()
-				v.terminal = terminal
-				v.tenure = nil
-				v.mu.Unlock()
 				c.emit(Event{Kind: "lease_lost", ViewName: v.writer.config.ViewName, Outcome: string(code)})
 				if tenure != nil {
 					cleanup, cancel := context.WithTimeout(c.ctx, v.writer.store.timeout)
@@ -77,6 +79,7 @@ func (c *engineCycle) runView(v *engineView) {
 					tenure = nil
 				}
 			}
+
 		case <-timer.C:
 			tickStarted := time.Now()
 			select {
@@ -120,9 +123,10 @@ func (c *engineCycle) runView(v *engineView) {
 						runDone = nil
 					}
 					terminal = v.writerFailure(runErr)
+					c.stopMu.Lock()
 					v.mu.Lock()
 					v.terminal = terminal
-					if v.runtime.isDraining() {
+					if stopRequested(c.stop) || v.runtime.isDraining() {
 						select {
 						case <-v.runtime.drained:
 						default:
@@ -131,6 +135,7 @@ func (c *engineCycle) runView(v *engineView) {
 					}
 					v.tenure = nil
 					v.mu.Unlock()
+					c.stopMu.Unlock()
 					tenure = nil
 					c.emit(Event{Kind: "lease_lost", ViewName: v.writer.config.ViewName, Outcome: string(errorCode(err))})
 				}
@@ -281,4 +286,13 @@ func (v *engineView) writerFailure(cause error) error {
 		return setupError(BrokenView, "view requires operator repair", broken)
 	}
 	return nil
+}
+
+func stopRequested(stop <-chan struct{}) bool {
+	select {
+	case <-stop:
+		return true
+	default:
+		return false
+	}
 }

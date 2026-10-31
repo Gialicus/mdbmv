@@ -305,3 +305,41 @@ func TestEngineCanceledRefreshWaiterCannotAdmitQueuedRefreshDuringStop(t *testin
 		})
 	}
 }
+
+func TestEngineRefreshRechecksShutdownAfterWaitingForWriter(t *testing.T) {
+	for _, uri := range integrationURIs(t) {
+		t.Run(uri, func(t *testing.T) {
+			reached := make(chan struct{}, 1)
+			var builds atomic.Int32
+			monitor := &event.CommandMonitor{Started: func(ctx context.Context, e *event.CommandStartedEvent) {
+				if e.CommandName == "buildInfo" && builds.Add(1) == 3 {
+					reached <- struct{}{}
+					<-ctx.Done()
+				}
+			}}
+			db, ctx := setupFixture(t, uri, monitor)
+			config := engineConfig()
+			var engine mdbmv.Engine
+			cleanupEngine(t, &engine)
+			if err := engine.Start(ctx, db, []mdbmv.Config{config}, nil); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-reached:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			refresh := make(chan error, 1)
+			go func() { refresh <- engine.RefreshFullView(ctx, "orders_mv") }()
+			select {
+			case err := <-refresh:
+				t.Fatalf("request did not wait for writer: %v", err)
+			case <-time.After(30 * time.Millisecond):
+			}
+			if err := engine.Stop(ctx, &mdbmv.StopOptions{Force: true}); err != nil {
+				t.Fatal(err)
+			}
+			requireCode(t, <-refresh, mdbmv.ShuttingDown)
+		})
+	}
+}

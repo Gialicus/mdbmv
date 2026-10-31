@@ -34,6 +34,7 @@ type engineCycle struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
 	stop         chan struct{}
+	stopMu       sync.Mutex
 	views        []*engineView
 	observer     Observer
 	events       chan Event
@@ -173,7 +174,9 @@ func (e *Engine) Stop(ctx context.Context, options *StopOptions) error {
 			e.transition = tr
 			e.state = "stopping"
 			c := e.cycle
+			c.stopMu.Lock()
 			close(c.stop)
+			c.stopMu.Unlock()
 			c.emit(Event{Kind: "lifecycle", Outcome: "stopping"})
 			e.mu.Unlock()
 			err := c.shutdown(ctx, o)
@@ -238,7 +241,13 @@ func (e *Engine) RefreshFullView(ctx context.Context, name string) error {
 	if errorCode(terminal) == BrokenView {
 		return terminal
 	}
-	if sticky := v.writerFailure(nil); sticky != nil {
+	sticky := v.writerFailure(nil)
+	select {
+	case <-c.stop:
+		return setupError(ShuttingDown, "engine is stopping", nil)
+	default:
+	}
+	if sticky != nil {
 		return sticky
 	}
 	if t == nil {
