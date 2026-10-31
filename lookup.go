@@ -200,8 +200,12 @@ func (t *Tenure) enumerateLookup(ctx context.Context, state streamPosition, id b
 
 // openStream keeps source and lookup resume options identical.
 func (t *Tenure) openStream(ctx context.Context, state streamPosition) (*mongo.ChangeStream, error) {
+	return t.openStreamBatch(ctx, state, int32(t.writer.config.Options.StreamBatchSize))
+}
+
+func (t *Tenure) openStreamBatch(ctx context.Context, state streamPosition, batch int32) (*mongo.ChangeStream, error) {
 	w := t.writer
-	opts := options.ChangeStream().SetBatchSize(int32(w.config.Options.StreamBatchSize)).SetCollation(*binaryCollation()).SetMaxAwaitTime(min(250*time.Millisecond, w.store.timeout/2))
+	opts := options.ChangeStream().SetBatchSize(batch).SetCollation(*binaryCollation()).SetMaxAwaitTime(min(250*time.Millisecond, w.store.timeout/2))
 	switch state.position.Lookup("kind").StringValue() {
 	case "resumeAfter":
 		opts.SetResumeAfter(state.position.Lookup("value").Document())

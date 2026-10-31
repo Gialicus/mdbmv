@@ -15,6 +15,7 @@ var errSourceReopen = errors.New("source durable state changed; discard epoch an
 type streamPosition struct {
 	collection           string
 	generation, revision int64
+	refreshGeneration    int64
 	position             bson.Raw
 }
 
@@ -94,7 +95,7 @@ func (t *Tenure) loadStreamPosition(ctx context.Context, collection string) (str
 // Called in the guarded transaction: refresh and checkpoint transitions cannot
 // race this check and then commit before this materialization.
 func (t *Tenure) checkStreamPosition(ctx context.Context, s streamPosition) error {
-	if err := t.checkSourcePhase(ctx); err != nil {
+	if err := t.checkProcessingPhase(ctx, s); err != nil {
 		return err
 	}
 	r, err := t.readStreamResume(ctx, t.positionCollection(s))
@@ -149,7 +150,7 @@ func (t *Tenure) checkpointStream(ctx context.Context, state streamPosition, tok
 		return errGuardExhausted
 	}
 	err := t.transaction(ctx, func(ctx context.Context) error {
-		if err := t.checkSourcePhase(ctx); err != nil {
+		if err := t.checkProcessingPhase(ctx, state); err != nil {
 			return err
 		}
 		filter := bson.D{{Key: "viewName", Value: w.config.ViewName}, {Key: "collection", Value: t.positionCollection(state)}, {Key: "resumeGeneration", Value: state.generation}, {Key: "revision", Value: state.revision}, {Key: "schemaVersion", Value: int32(2)}, {Key: "configFingerprint", Value: w.config.Fingerprint()}}
@@ -185,4 +186,22 @@ func (t *Tenure) positionCollection(s streamPosition) string {
 		return s.collection
 	}
 	return t.writer.config.Source.Collection
+}
+
+func (t *Tenure) checkProcessingPhase(ctx context.Context, s streamPosition) error {
+	if s.refreshGeneration == 0 {
+		return t.checkSourcePhase(ctx)
+	}
+	var lease bson.Raw
+	if err := t.writer.store.db.Collection(leasesCollection).FindOne(ctx, t.filter(true)).Decode(&lease); err != nil {
+		return err
+	}
+	if lease.Lookup("refreshGeneration").Int64() != s.refreshGeneration {
+		return setupError(RefreshRequired, "refresh generation changed", nil)
+	}
+	phase := lease.Lookup("refresh", "phase").StringValue()
+	if phase != "none" && phase != "catchingUp" {
+		return setupError(RefreshRequired, "incremental processing blocked by refresh", nil)
+	}
+	return nil
 }

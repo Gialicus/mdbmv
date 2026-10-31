@@ -27,6 +27,9 @@ func (t *Tenure) Apply(ctx context.Context, ids []bson.RawValue, required bson.T
 	if t.lost {
 		return t.lostError()
 	}
+	if t.viewRun != nil {
+		return setupError(RefreshRequired, "Run owns the materialization phase", nil)
+	}
 	limit := min(w.config.Options.FlushTransactionBatchSize, w.config.Options.MaxBufferSize)
 	if int64(len(ids)) > limit {
 		return invalid("batch exceeds configured transaction/work-slot bound")

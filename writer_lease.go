@@ -21,6 +21,15 @@ func (t *Tenure) Renew(ctx context.Context, summary LeaseSummary) error {
 		return t.lostError()
 	}
 	set := bson.D{{Key: "expiresAt", Value: w.expiry()}, {Key: "lastHeartbeatAt", Value: "$$NOW"}, {Key: "updatedAt", Value: "$$NOW"}, {Key: "holderReady", Value: summary.Ready}, {Key: "workPending", Value: summary.WorkPending}, {Key: "progressExpected", Value: summary.ProgressExpected}}
+	if t.viewRun != nil {
+		// Run owns baseline completeness. A caller's cached summary cannot make
+		// a partially rebuilt view ready, including across refresh transitions.
+		for i := range set {
+			if set[i].Key == "holderReady" {
+				set[i].Value = bson.D{{Key: "$and", Value: bson.A{summary.Ready, bson.D{{Key: "$eq", Value: bson.A{"$refresh.phase", "none"}}}, bson.D{{Key: "$eq", Value: bson.A{"$needsRefresh", false}}}}}}
+			}
+		}
+	}
 	return t.updateLease(ctx, true, mongo.Pipeline{bson.D{{Key: "$set", Value: set}}})
 }
 

@@ -36,6 +36,7 @@ type Tenure struct {
 	lost          bool               // protected by writer.mu
 	sourceRunning bool               // protected by writer.mu
 	sourceCancel  context.CancelFunc // protected by writer.mu
+	viewRun       *viewRun           // protected by writer.mu
 	lookupRuns    map[string]*sourceRun
 	sourceRun     sourceRun // accessed only by the single active RunSource call
 }
@@ -81,7 +82,10 @@ func (w *Writer) session() (*mongo.Session, error) {
 		return nil, err
 	}
 	if w.causal != (bson.Timestamp{}) {
-		if err = s.AdvanceOperationTime(&w.causal); err != nil {
+		// The driver retains this pointer. Give each session its own timestamp:
+		// enumeration runs outside mu while other streams advance w.causal.
+		causal := w.causal
+		if err = s.AdvanceOperationTime(&causal); err != nil {
 			s.EndSession(context.Background())
 			return nil, err
 		}

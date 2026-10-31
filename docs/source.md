@@ -8,8 +8,8 @@ a concurrent call returns `SourceAlreadyRunning`.
 
 Processing requires a complete baseline: `needsRefresh: false`, refresh phase
 `none`, and a source position of `operationTime` or `resumeAfter`. Otherwise it
-returns `RefreshRequired`. Setup alone leaves refresh required. Baseline
-construction and history-loss recovery belong to ticket 06; there is no supported
+returns `RefreshRequired`. Setup alone leaves refresh required. Use `Tenure.Run(ctx)` for baseline
+construction and history-loss recovery ([refresh contract](refresh.md)); there is no supported
 production shortcut that manually clears refresh state. Integration fixtures use
 an empty source at a recorded operation-time boundary solely to test this slice.
 `RunSource` does not maintain a view when lookup data changes. Ticket 05 adds
@@ -99,7 +99,7 @@ but cannot certify replica elections or rolling upgrades; see the
 `Tenure.RunStreams(ctx)` runs the source and one stream per distinct lookup
 collection, opening them in configuration order after the source opens.
 It is mutually exclusive with `RunSource` on the same tenure. Callers still own
-renewal and the complete baseline. This per-tenure boundary does not establish full-engine conformance.
+renewal and must use a completed baseline; `Run` additionally owns its construction. This per-tenure boundary does not establish full-engine conformance.
 
 A lookup handler retains one event until successful enumeration, application and
 checkpoint. Repeated aliases of the same collection share a stream; enumeration

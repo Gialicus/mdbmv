@@ -32,6 +32,15 @@ func (t *Tenure) runSource(ctx context.Context, opened chan<- struct{}) error {
 }
 
 func (t *Tenure) runStreams(ctx context.Context, lookups bool) error {
+	return t.processStreams(ctx, func(ctx context.Context) error {
+		if lookups {
+			return t.runAllStreams(ctx)
+		}
+		return t.runSource(ctx, nil)
+	})
+}
+
+func (t *Tenure) processStreams(ctx context.Context, run func(context.Context) error) error {
 	w := t.writer
 	w.mu.Lock()
 	if t.sourceRunning {
@@ -43,12 +52,7 @@ func (t *Tenure) runStreams(ctx context.Context, lookups bool) error {
 	t.sourceCancel = cancel
 	w.mu.Unlock()
 	defer func() { cancel(); w.mu.Lock(); t.sourceRunning = false; t.sourceCancel = nil; w.mu.Unlock() }()
-	var err error
-	if lookups {
-		err = t.runAllStreams(runCtx)
-	} else {
-		err = t.runSource(runCtx, nil)
-	}
+	err := run(runCtx)
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -188,6 +192,7 @@ func (t *Tenure) retrySource(ctx context.Context, fn func() error, progress *sou
 			w := t.writer
 			w.mu.Lock()
 			e := t.updateLease(ctx, true, counterBrokenUpdate())
+			w.brokenCause = setupError(BrokenView, "CounterExhausted", nil)
 			t.revoke()
 			w.mu.Unlock()
 			if e != nil {

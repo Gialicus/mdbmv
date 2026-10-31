@@ -1,0 +1,280 @@
+package mdbmv
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+)
+
+// The reader stages at most one event and waits for its durable acknowledgment.
+// Batch size one makes driver-prefetch + handler + staging a single raw slot,
+// including maxInFlightEvents=1. io serializes cursor polling with intake freeze;
+// no capacity wait holds it, and materialization never holds it.
+type stagedStream struct {
+	io       sync.Mutex
+	cursor   *mongo.ChangeStream
+	state    streamPosition
+	events   chan *stagedEvent
+	paused   bool
+	resume   chan struct{}
+	progress *sourceRun
+}
+type stagedEvent struct {
+	id       bson.RawValue
+	token    bson.Raw
+	required bson.Timestamp
+	accepted time.Time
+	done     chan struct{}
+}
+
+func (t *Tenure) viewEpoch(parent context.Context, refresh bool, completed chan<- error) (result error) {
+	ctx, cancel := context.WithCancel(parent)
+	var workers sync.WaitGroup
+	var streams []*stagedStream
+	failures := make(chan error, 1)
+	fail := func(err error) {
+		if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			return
+		}
+		select {
+		case failures <- err:
+		default:
+		}
+		cancel()
+	}
+	defer func() {
+		cancel()
+		workers.Wait()
+		for _, s := range streams {
+			cleanup, done := context.WithTimeout(context.Background(), t.writer.store.timeout)
+			s.cursor.Close(cleanup)
+			done()
+		}
+		select {
+		case err := <-failures:
+			if result == nil || errors.Is(result, context.Canceled) || errors.Is(result, context.DeadlineExceeded) {
+				result = err
+			}
+		default:
+		}
+	}()
+	required, err := t.refreshRequired(ctx)
+	if err != nil {
+		return err
+	}
+	refresh = refresh || required
+	var generation int64
+	if refresh {
+		var boundary bson.Timestamp
+		var err error
+		generation, boundary, err = t.prepareRefresh(ctx)
+		if err != nil {
+			return err
+		}
+		if err = t.persistBoundary(ctx, generation, boundary); err != nil {
+			return err
+		}
+	}
+	for _, name := range observedCollections(t.writer.config) {
+		state, err := t.epochPosition(ctx, name, generation)
+		if err != nil {
+			return err
+		}
+		cursor, err := t.openStreamBatch(ctx, state, 1)
+		if err != nil {
+			return err
+		}
+		progress := &t.sourceRun
+		if name != t.writer.config.Source.Collection {
+			if t.lookupRuns == nil {
+				t.lookupRuns = make(map[string]*sourceRun)
+			}
+			progress = t.lookupRuns[name]
+			if progress == nil {
+				progress = &sourceRun{}
+				t.lookupRuns[name] = progress
+			}
+		}
+		s := &stagedStream{cursor: cursor, state: state, events: make(chan *stagedEvent, 1), progress: progress}
+		streams = append(streams, s)
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			if err := t.stageEvents(ctx, s); err != nil {
+				fail(err)
+			}
+		}()
+	}
+	if refresh {
+		w := t.writer
+		w.mu.Lock()
+		boundary := w.causal
+		w.mu.Unlock()
+		if err := t.scanRefresh(ctx, generation, boundary, w.config.Source.Collection, "scanning"); err != nil {
+			return err
+		}
+		if err := t.refreshTransaction(ctx, generation, "scanning", func(ctx context.Context) error { return t.setRefreshPhase(ctx, "reconciling", nil) }); err != nil {
+			return err
+		}
+		if err := t.scanRefresh(ctx, generation, boundary, w.config.ViewName, "reconciling"); err != nil {
+			return err
+		}
+		if err := t.refreshTransaction(ctx, generation, "reconciling", func(ctx context.Context) error { return t.setRefreshPhase(ctx, "catchingUp", nil) }); err != nil {
+			return err
+		}
+		// Freeze each reader, including any poll in flight. A staged event is the
+		// finite local cut; driver events not yet delivered remain normal backlog.
+		for _, s := range streams {
+			s.io.Lock()
+			s.paused = true
+			s.resume = make(chan struct{})
+			s.io.Unlock()
+		}
+		for _, s := range streams {
+			select {
+			case event := <-s.events:
+				if err := t.applyStaged(ctx, s, event, true); err != nil {
+					return err
+				}
+			default:
+			}
+		}
+		if err := t.refreshTransaction(ctx, generation, "catchingUp", func(ctx context.Context) error { return t.setRefreshPhase(ctx, "none", nil) }); err != nil {
+			return err
+		}
+		for _, s := range streams {
+			s.io.Lock()
+			s.paused = false
+			close(s.resume)
+			s.io.Unlock()
+		}
+	}
+	if completed != nil {
+		completed <- nil
+	}
+	for _, s := range streams {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for {
+				select {
+				case event := <-s.events:
+					if err := t.applyStaged(ctx, s, event, false); err != nil {
+						fail(err)
+						return
+					}
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (t *Tenure) epochPosition(ctx context.Context, name string, generation int64) (streamPosition, error) {
+	w := t.writer
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := t.sourceAuthority(); err != nil {
+		return streamPosition{}, err
+	}
+	bounded, cancel := context.WithTimeout(ctx, w.store.timeout)
+	defer cancel()
+	r, err := t.readStreamResume(bounded, name)
+	if err != nil {
+		return streamPosition{}, err
+	}
+	return streamPosition{collection: name, generation: r.Lookup("resumeGeneration").Int64(), revision: r.Lookup("revision").Int64(), position: append(bson.Raw(nil), r.Lookup("position").Document()...), refreshGeneration: generation}, nil
+}
+
+func (t *Tenure) stageEvents(ctx context.Context, s *stagedStream) error {
+	for ctx.Err() == nil {
+		s.io.Lock()
+		if s.paused {
+			resume := s.resume
+			s.io.Unlock()
+			select {
+			case <-resume:
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		bounded, cancel := context.WithTimeout(ctx, t.writer.store.timeout)
+		next := s.cursor.TryNext(bounded)
+		cancel()
+		if !next {
+			err := s.cursor.Err()
+			closed := s.cursor.ID() == 0
+			s.io.Unlock()
+			if err != nil {
+				return err
+			}
+			if closed {
+				return setupError(ObservedNamespaceChanged, "refresh stream closed", nil)
+			}
+			continue
+		}
+		id, token, required, err := parseSourceEvent(s.cursor.Current)
+		if err != nil {
+			s.io.Unlock()
+			return err
+		}
+		id.Value = append([]byte(nil), id.Value...)
+		event := &stagedEvent{id: id, token: append(bson.Raw(nil), token...), required: required, accepted: time.Now(), done: make(chan struct{})}
+		s.cursor.Current = nil
+		s.events <- event
+		s.io.Unlock()
+		select {
+		case <-event.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return ctx.Err()
+}
+func (t *Tenure) applyStaged(ctx context.Context, s *stagedStream, event *stagedEvent, catchup bool) error {
+	if !catchup {
+		timer := time.NewTimer(time.Until(sourceEligible(event.accepted, event.accepted, s.progress.completed, t.writer.config.Options)))
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		}
+	}
+	retry := func(work func() error) error {
+		// Catch-up belongs to the bounded refresh attempt; the outer coordinator
+		// restarts the whole protocol on failure. Ordinary intake retains its event.
+		if catchup {
+			return classifySourceError(work())
+		}
+		return t.retrySource(ctx, work, nil)
+	}
+	err := retry(func() error {
+		if s.state.collection == t.writer.config.Source.Collection {
+			return t.applyStreamBatch(ctx, []bson.RawValue{event.id}, event.required, s.state)
+		}
+		return t.enumerateLookup(ctx, s.state, event.id, event.required)
+	})
+	if err != nil {
+		return err
+	}
+	commitID := bson.NewObjectID().Hex()
+	if err = retry(func() error { return t.checkpointStream(ctx, s.state, event.token, commitID) }); err != nil {
+		return err
+	}
+	s.state.revision++
+	s.progress.completed = time.Now()
+	s.progress.checkpoints++
+	s.io.Lock()
+	close(event.done)
+	s.io.Unlock()
+	return nil
+}

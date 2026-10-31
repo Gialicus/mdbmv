@@ -1,0 +1,187 @@
+package mdbmv
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+)
+
+type refreshRequest struct{ result chan error }
+type viewRun struct {
+	requests chan refreshRequest
+	done     chan struct{}
+}
+
+// Run maintains a complete baseline and all observed streams for this tenure.
+// It owns refresh/recovery and workers; the caller still owns lease renewal.
+// Cancellation joins every worker. The borrowed MongoDB client stays open.
+func (t *Tenure) Run(ctx context.Context) error {
+	return t.processStreams(ctx, func(ctx context.Context) error {
+		run := &viewRun{requests: make(chan refreshRequest), done: make(chan struct{})}
+		t.writer.mu.Lock()
+		t.viewRun = run
+		t.writer.mu.Unlock()
+		defer func() { t.writer.mu.Lock(); t.viewRun = nil; close(run.done); t.writer.mu.Unlock() }()
+		refresh := t.writer.config.Options.FullRefreshOnLeadership
+		var pending *refreshRequest
+		var attempt int64
+		for {
+			var err error
+			epochCtx, cancel := context.WithCancel(ctx)
+			done := make(chan error, 1)
+			completed := make(chan error, 1)
+			go func(force bool) { done <- t.viewEpoch(epochCtx, force, completed) }(refresh)
+		selectEpoch:
+			for {
+				requests := run.requests
+				if pending != nil {
+					requests = nil
+				}
+				select {
+				case <-completed:
+					attempt = 0
+					if pending != nil {
+						pending.result <- nil
+						pending = nil
+					}
+					refresh = false
+				case request := <-requests:
+					cancel()
+					<-done
+					pending = &request
+					attempt = 0
+					refresh = true
+					break selectEpoch
+				case err = <-done:
+					cancel()
+					// A completed refresh wins even if a reader fails immediately afterwards.
+					select {
+					case <-completed:
+						if pending != nil {
+							pending.result <- nil
+							pending = nil
+						}
+						refresh = false
+						attempt = 0
+					default:
+					}
+					err = classifySourceError(err)
+					if errors.Is(err, errGuardExhausted) {
+						err = t.retrySource(ctx, func() error { return errGuardExhausted }, nil)
+						if pending != nil {
+							pending.result <- setupError(RefreshFailed, "refresh counter exhausted", err)
+						}
+						return err
+					}
+					if ctx.Err() != nil {
+						if pending != nil {
+							pending.result <- setupError(RefreshFailed, "refresh interrupted", ctx.Err())
+						}
+						return ctx.Err()
+					}
+					var public *Error
+					if errors.As(err, &public) && public.Code != SetupFailed {
+						if public.Code != RefreshRequired {
+							if pending != nil {
+								pending.result <- setupError(RefreshFailed, "refresh did not complete", err)
+							}
+							return err
+						}
+						refresh = true
+					} else {
+						attempt++
+						if attempt >= t.writer.config.Options.FlushAttemptLimit {
+							if pending != nil {
+								pending.result <- setupError(RefreshFailed, "refresh retry round exhausted", err)
+								pending = nil
+							}
+							timer := time.NewTimer(time.Duration(t.writer.config.Options.RetryMaxMs) * time.Millisecond)
+							select {
+							case <-timer.C:
+							case <-ctx.Done():
+								timer.Stop()
+								return ctx.Err()
+							}
+							attempt = 0
+						} else if delayErr := writerBackoff(ctx, t.writer.config.Options, attempt-1); delayErr != nil {
+							return delayErr
+						}
+					}
+					break selectEpoch
+				case <-ctx.Done():
+					cancel()
+					<-done
+					if pending != nil {
+						pending.result <- setupError(RefreshFailed, "refresh interrupted", ctx.Err())
+					}
+					return ctx.Err()
+				}
+			}
+		}
+	})
+}
+
+// Refresh requests a full rebuild from the active Run and waits for its durable
+// completion. Cancellation stops waiting; Run retains ownership of the rebuild.
+func (t *Tenure) Refresh(ctx context.Context) error {
+	t.writer.mu.Lock()
+	if err := t.sourceAuthority(); err != nil {
+		t.writer.mu.Unlock()
+		return err
+	}
+	run := t.viewRun
+	t.writer.mu.Unlock()
+	if run == nil {
+		return setupError(NotRunning, "Run must be active before Refresh", nil)
+	}
+	request := refreshRequest{result: make(chan error, 1)}
+	select {
+	case run.requests <- request:
+	case <-run.done:
+		return setupError(NotRunning, "Run stopped", nil)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case err := <-request.result:
+		return err
+	case <-run.done:
+		select {
+		case err := <-request.result:
+			return err
+		default:
+			return setupError(RefreshFailed, "Run stopped before refresh completed", nil)
+		}
+	case <-ctx.Done():
+		return setupError(RefreshFailed, "refresh wait canceled", ctx.Err())
+	}
+}
+
+func (t *Tenure) refreshRequired(ctx context.Context) (bool, error) {
+	w := t.writer
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := t.sourceAuthority(); err != nil {
+		return false, err
+	}
+	if err := w.compatible(ctx); err != nil {
+		return false, err
+	}
+	bounded, cancel := context.WithTimeout(ctx, w.store.timeout)
+	defer cancel()
+	var lease bson.Raw
+	if err := w.store.db.Collection(leasesCollection).FindOne(bounded, t.filter(true)).Decode(&lease); err != nil {
+		return false, err
+	}
+	required := lease.Lookup("needsRefresh").Boolean() || lease.Lookup("refresh", "phase").StringValue() != "none"
+	for _, name := range observedCollections(w.config) {
+		r, err := t.readStreamResume(bounded, name)
+		if err != nil {
+			return false, err
+		}
+		required = required || r.Lookup("position", "kind").StringValue() == "uninitialized"
+	}
+	return required, nil
+}
