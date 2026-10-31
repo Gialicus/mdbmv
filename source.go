@@ -7,7 +7,6 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 // RunSource processes source notifications for this tenure. A complete baseline
@@ -70,23 +69,10 @@ func (t *Tenure) runStreams(ctx context.Context, lookups bool) error {
 
 // Each invocation owns fresh buffers and one reader. Explicit reopen waits for
 // the old reader to finish before abandoning its epoch and reading durable state.
-func (t *Tenure) sourceEpoch(parent context.Context, state sourcePosition, opened chan<- struct{}) error {
+func (t *Tenure) sourceEpoch(parent context.Context, state streamPosition, opened chan<- struct{}) error {
 	w := t.writer
 	o := w.config.Options
-	opts := options.ChangeStream().SetBatchSize(int32(o.StreamBatchSize)).SetCollation(*binaryCollation()).SetMaxAwaitTime(min(250*time.Millisecond, w.store.timeout/2))
-	switch state.position.Lookup("kind").StringValue() {
-	case "resumeAfter":
-		opts.SetResumeAfter(state.position.Lookup("value").Document())
-	case "operationTime":
-		sec, inc := state.position.Lookup("value").Timestamp()
-		ts := bson.Timestamp{T: sec, I: inc}
-		opts.SetStartAtOperationTime(&ts)
-	default:
-		return setupError(RefreshRequired, "source position is uninitialized", nil)
-	}
-	openCtx, cancelOpen := context.WithTimeout(parent, w.store.timeout)
-	stream, err := w.store.db.Collection(w.config.Source.Collection).Watch(openCtx, mongo.Pipeline{}, opts)
-	cancelOpen()
+	stream, err := t.openStream(parent, state)
 	if err != nil {
 		return classifySourceError(err)
 	}
@@ -141,7 +127,7 @@ func (t *Tenure) readSource(ctx context.Context, stream *mongo.ChangeStream, b *
 	}
 	return ctx.Err()
 }
-func (t *Tenure) flushSource(ctx context.Context, b *sourceBuffer, state sourcePosition) error {
+func (t *Tenure) flushSource(ctx context.Context, b *sourceBuffer, state streamPosition) error {
 	o := t.writer.config.Options
 	for {
 		snapshot, err := b.take(ctx, t.sourceRun.completed, o)
@@ -151,12 +137,12 @@ func (t *Tenure) flushSource(ctx context.Context, b *sourceBuffer, state sourceP
 		batch := int(min(o.FlushTransactionBatchSize, o.MaxBufferSize))
 		for start := 0; start < len(snapshot.ids); start += batch {
 			ids := snapshot.ids[start:min(len(snapshot.ids), start+batch)]
-			if err = t.retrySource(ctx, func() error { return t.applySourceBatch(ctx, ids, snapshot.required, state) }, nil); err != nil {
+			if err = t.retrySource(ctx, func() error { return t.applyStreamBatch(ctx, ids, snapshot.required, state) }, nil); err != nil {
 				return err
 			}
 		}
 		commitID := bson.NewObjectID().Hex()
-		if err = t.retrySource(ctx, func() error { return t.checkpointSource(ctx, state, snapshot.token, commitID) }, nil); err != nil {
+		if err = t.retrySource(ctx, func() error { return t.checkpointStream(ctx, state, snapshot.token, commitID) }, nil); err != nil {
 			return err
 		}
 		state.revision++

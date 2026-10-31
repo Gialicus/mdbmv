@@ -12,7 +12,7 @@ import (
 
 var errSourceReopen = errors.New("source durable state changed; discard epoch and reopen")
 
-type sourcePosition struct {
+type streamPosition struct {
 	collection           string
 	generation, revision int64
 	position             bson.Raw
@@ -27,15 +27,12 @@ func (t *Tenure) sourceAuthority() error {
 	}
 	return nil
 }
-func (t *Tenure) readSourceResume(ctx context.Context) (bson.Raw, error) {
-	return t.readStreamResume(ctx, t.writer.config.Source.Collection)
-}
 func (t *Tenure) readStreamResume(ctx context.Context, collection string) (bson.Raw, error) {
 	w := t.writer
 	var r bson.Raw
 	err := w.store.db.Collection(resumesCollection).FindOne(ctx, bson.D{{Key: "viewName", Value: w.config.ViewName}, {Key: "collection", Value: collection}}, options.FindOne().SetCollation(binaryCollation())).Decode(&r)
 	if errors.Is(err, mongo.ErrNoDocuments) {
-		return nil, setupError(StateMismatch, "source resume record missing", err)
+		return nil, setupError(StateMismatch, "stream resume record missing: "+collection+"", err)
 	}
 	if err != nil {
 		return nil, err
@@ -63,14 +60,14 @@ func (t *Tenure) checkSourcePhase(ctx context.Context) error {
 	}
 	return nil
 }
-func (t *Tenure) loadSourcePosition(ctx context.Context) (sourcePosition, error) {
+func (t *Tenure) loadSourcePosition(ctx context.Context) (streamPosition, error) {
 	return t.loadStreamPosition(ctx, t.writer.config.Source.Collection)
 }
-func (t *Tenure) loadStreamPosition(ctx context.Context, collection string) (sourcePosition, error) {
+func (t *Tenure) loadStreamPosition(ctx context.Context, collection string) (streamPosition, error) {
 	w := t.writer
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	var state sourcePosition
+	var state streamPosition
 	if err := t.sourceAuthority(); err != nil {
 		return state, err
 	}
@@ -87,7 +84,7 @@ func (t *Tenure) loadStreamPosition(ctx context.Context, collection string) (sou
 	if err != nil {
 		return state, err
 	}
-	state = sourcePosition{collection: collection, generation: r.Lookup("resumeGeneration").Int64(), revision: r.Lookup("revision").Int64(), position: append(bson.Raw(nil), r.Lookup("position").Document()...)}
+	state = streamPosition{collection: collection, generation: r.Lookup("resumeGeneration").Int64(), revision: r.Lookup("revision").Int64(), position: append(bson.Raw(nil), r.Lookup("position").Document()...)}
 	if state.position.Lookup("kind").StringValue() == "uninitialized" {
 		return state, setupError(RefreshRequired, "source position is uninitialized", nil)
 	}
@@ -96,7 +93,7 @@ func (t *Tenure) loadStreamPosition(ctx context.Context, collection string) (sou
 
 // Called in the guarded transaction: refresh and checkpoint transitions cannot
 // race this check and then commit before this materialization.
-func (t *Tenure) checkSourcePosition(ctx context.Context, s sourcePosition) error {
+func (t *Tenure) checkStreamPosition(ctx context.Context, s streamPosition) error {
 	if err := t.checkSourcePhase(ctx); err != nil {
 		return err
 	}
@@ -109,7 +106,7 @@ func (t *Tenure) checkSourcePosition(ctx context.Context, s sourcePosition) erro
 	}
 	return nil
 }
-func (t *Tenure) applySourceBatch(ctx context.Context, ids []bson.RawValue, required bson.Timestamp, state sourcePosition) error {
+func (t *Tenure) applyStreamBatch(ctx context.Context, ids []bson.RawValue, required bson.Timestamp, state streamPosition) error {
 	w := t.writer
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -117,12 +114,12 @@ func (t *Tenure) applySourceBatch(ctx context.Context, ids []bson.RawValue, requ
 		return err
 	}
 	w.causal = laterTimestamp(w.causal, required)
-	return t.sourceBatch(ctx, ids, state)
+	return t.streamBatch(ctx, ids, state)
 }
-func (t *Tenure) sourceBatch(ctx context.Context, ids []bson.RawValue, state sourcePosition) error {
+func (t *Tenure) streamBatch(ctx context.Context, ids []bson.RawValue, state streamPosition) error {
 	w := t.writer
 	err := t.transaction(ctx, func(ctx context.Context) error {
-		if err := t.checkSourcePosition(ctx, state); err != nil {
+		if err := t.checkStreamPosition(ctx, state); err != nil {
 			return err
 		}
 		for _, id := range ids {
@@ -134,14 +131,14 @@ func (t *Tenure) sourceBatch(ctx context.Context, ids []bson.RawValue, state sou
 	})
 	if !t.lost && len(ids) > 1 && batchLimitError(err) {
 		mid := len(ids) / 2
-		if err = t.sourceBatch(ctx, ids[:mid], state); err != nil {
+		if err = t.streamBatch(ctx, ids[:mid], state); err != nil {
 			return err
 		}
-		return t.sourceBatch(ctx, ids[mid:], state)
+		return t.streamBatch(ctx, ids[mid:], state)
 	}
 	return err
 }
-func (t *Tenure) checkpointSource(ctx context.Context, state sourcePosition, token bson.Raw, commitID string) error {
+func (t *Tenure) checkpointStream(ctx context.Context, state streamPosition, token bson.Raw, commitID string) error {
 	w := t.writer
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -183,7 +180,7 @@ func (t *Tenure) checkpointSource(ctx context.Context, state sourcePosition, tok
 	return errSourceReopen
 }
 
-func (t *Tenure) positionCollection(s sourcePosition) string {
+func (t *Tenure) positionCollection(s streamPosition) string {
 	if s.collection != "" {
 		return s.collection
 	}

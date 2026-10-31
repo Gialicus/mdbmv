@@ -27,7 +27,7 @@ func (t *Tenure) runAllStreams(parent context.Context) error {
 	opened := make(chan struct{}, 1)
 	go func() { results <- t.runSource(ctx, opened) }()
 	started := 1
-	waitOpen := func() error {
+	waitOpen := func(opened <-chan struct{}) error {
 		select {
 		case <-opened:
 			return nil
@@ -39,11 +39,12 @@ func (t *Tenure) runAllStreams(parent context.Context) error {
 			return err
 		}
 	}
-	if err := waitOpen(); err != nil {
+	if err := waitOpen(opened); err != nil {
 		return err
 	}
 	for _, name := range names[1:] {
 		started++
+		lookupOpened := make(chan struct{}, 1)
 		progress := t.lookupRuns[name]
 		if progress == nil {
 			progress = &sourceRun{}
@@ -57,7 +58,7 @@ func (t *Tenure) runAllStreams(parent context.Context) error {
 					if e != nil {
 						return e
 					}
-					return t.lookupEpoch(ctx, state, progress, opened)
+					return t.lookupEpoch(ctx, state, progress, lookupOpened)
 				}, progress)
 				if !errors.Is(err, errSourceReopen) {
 					break
@@ -65,7 +66,7 @@ func (t *Tenure) runAllStreams(parent context.Context) error {
 			}
 			results <- err
 		}(name, progress)
-		if err := waitOpen(); err != nil {
+		if err := waitOpen(lookupOpened); err != nil {
 			return err
 		}
 	}
@@ -80,23 +81,10 @@ func (t *Tenure) runAllStreams(parent context.Context) error {
 	return first
 }
 
-func (t *Tenure) lookupEpoch(ctx context.Context, state sourcePosition, progress *sourceRun, opened chan<- struct{}) error {
+func (t *Tenure) lookupEpoch(ctx context.Context, state streamPosition, progress *sourceRun, opened chan<- struct{}) error {
 	w := t.writer
 	o := w.config.Options
-	opts := options.ChangeStream().SetBatchSize(int32(o.StreamBatchSize)).SetCollation(*binaryCollation()).SetMaxAwaitTime(min(250*time.Millisecond, w.store.timeout/2))
-	switch state.position.Lookup("kind").StringValue() {
-	case "resumeAfter":
-		opts.SetResumeAfter(state.position.Lookup("value").Document())
-	case "operationTime":
-		sec, inc := state.position.Lookup("value").Timestamp()
-		ts := bson.Timestamp{T: sec, I: inc}
-		opts.SetStartAtOperationTime(&ts)
-	default:
-		return setupError(RefreshRequired, "lookup position is uninitialized", nil)
-	}
-	bounded, cancel := context.WithTimeout(ctx, w.store.timeout)
-	stream, err := w.store.db.Collection(state.collection).Watch(bounded, mongo.Pipeline{}, opts)
-	cancel()
+	stream, err := t.openStream(ctx, state)
 	if err != nil {
 		return err
 	}
@@ -110,7 +98,7 @@ func (t *Tenure) lookupEpoch(ctx context.Context, state sourcePosition, progress
 		stream.Close(cleanup)
 	}()
 	for ctx.Err() == nil {
-		bounded, cancel = context.WithTimeout(ctx, w.store.timeout)
+		bounded, cancel := context.WithTimeout(ctx, w.store.timeout)
 		next := stream.TryNext(bounded)
 		cancel()
 		if !next {
@@ -141,7 +129,7 @@ func (t *Tenure) lookupEpoch(ctx context.Context, state sourcePosition, progress
 			return err
 		}
 		commitID := bson.NewObjectID().Hex()
-		if err = t.retrySource(ctx, func() error { return t.checkpointSource(ctx, state, token, commitID) }, nil); err != nil {
+		if err = t.retrySource(ctx, func() error { return t.checkpointStream(ctx, state, token, commitID) }, nil); err != nil {
 			return err
 		}
 		state.revision++
@@ -151,7 +139,7 @@ func (t *Tenure) lookupEpoch(ctx context.Context, state sourcePosition, progress
 	return ctx.Err()
 }
 
-func (t *Tenure) enumerateLookup(ctx context.Context, state sourcePosition, id bson.RawValue, required bson.Timestamp) error {
+func (t *Tenure) enumerateLookup(ctx context.Context, state streamPosition, id bson.RawValue, required bson.Timestamp) error {
 	if id.Type == bson.TypeNull {
 		return nil
 	}
@@ -204,8 +192,27 @@ func (t *Tenure) enumerateLookup(ctx context.Context, state sourcePosition, id b
 		if id.Type == 0 {
 			return setupError(StateMismatch, "fan-out source ID missing", nil)
 		}
-		if err = t.applySourceBatch(ctx, []bson.RawValue{id}, required, state); err != nil {
+		if err = t.applyStreamBatch(ctx, []bson.RawValue{id}, required, state); err != nil {
 			return err
 		}
 	}
+}
+
+// openStream keeps source and lookup resume options identical.
+func (t *Tenure) openStream(ctx context.Context, state streamPosition) (*mongo.ChangeStream, error) {
+	w := t.writer
+	opts := options.ChangeStream().SetBatchSize(int32(w.config.Options.StreamBatchSize)).SetCollation(*binaryCollation()).SetMaxAwaitTime(min(250*time.Millisecond, w.store.timeout/2))
+	switch state.position.Lookup("kind").StringValue() {
+	case "resumeAfter":
+		opts.SetResumeAfter(state.position.Lookup("value").Document())
+	case "operationTime":
+		sec, inc := state.position.Lookup("value").Timestamp()
+		ts := bson.Timestamp{T: sec, I: inc}
+		opts.SetStartAtOperationTime(&ts)
+	default:
+		return nil, setupError(RefreshRequired, "stream position is uninitialized", nil)
+	}
+	bounded, cancel := context.WithTimeout(ctx, w.store.timeout)
+	defer cancel()
+	return w.store.db.Collection(t.positionCollection(state)).Watch(bounded, mongo.Pipeline{}, opts)
 }

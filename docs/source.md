@@ -12,8 +12,8 @@ returns `RefreshRequired`. Setup alone leaves refresh required. Baseline
 construction and history-loss recovery belong to ticket 06; there is no supported
 production shortcut that manually clears refresh state. Integration fixtures use
 an empty source at a recorded operation-time boundary solely to test this slice.
-Lookup notifications and cross-stream fairness are added by ticket 05; running
-only the source stream does not maintain a view when lookup data changes.
+`RunSource` does not maintain a view when lookup data changes. Ticket 05 adds
+the draft `RunStreams` boundary described below; its integration acceptance is pending.
 
 The stream opens at the exact durable timestamp/token, using an empty pipeline,
 simple collation and the configured `streamBatchSize`. Tokens remain opaque raw
@@ -93,3 +93,39 @@ This is source-processing evidence, not full-engine conformance. In particular,
 the fixtures verify a paused lookup shard with source and output on another shard,
 but cannot certify replica elections or rolling upgrades; see the
 [scenario report](conformance.md).
+
+## Lookup processing draft (ticket 05)
+
+`Tenure.RunStreams(ctx)` runs the source and one stream per distinct lookup
+collection, opening them in configuration order after the source opens.
+It is mutually exclusive with `RunSource` on the same tenure. Callers still own
+renewal and the complete baseline. This draft has not passed MongoDB integration
+acceptance and does not establish full-engine conformance.
+
+A lookup handler retains one event until successful enumeration, application and
+checkpoint. Repeated aliases of the same collection share a stream; enumeration
+uses the union of their local-field relations with literal BSON equality and
+simple collation. A null foreign ID completes without enumerating source IDs.
+The majority source query uses a causal session advanced to at least the event's
+clusterTime and the writer's prior causal bound.
+
+The enumeration cursor requests batches of at most `maxBufferSize` IDs, with
+only `_id` projected. The current ID is applied before advancing the cursor;
+there is no accumulated visited set or additional copied block. Each transaction
+applies one ID, allowing other streams to acquire the writer coordinator between
+transactions. Each lookup stream independently retains at most `streamBatchSize`
+raw events across driver prefetch and its active handler; that configured batch
+is at most `maxInFlightEvents`. Source buffer accounting remains as above.
+Bounds count items and also remain subject to MongoDB message/BSON limits.
+
+A query failure leaves the event token uncommitted and restarts enumeration from
+the beginning. Applied output can be visible before the lookup checkpoint and
+can replay. Checkpoints use the observed collection's own generation/revision,
+fenced transaction and logical commit ID. Cancellation stops all workers, joins
+them and closes cursors; this per-tenure boundary does not implement lifecycle
+drain. An interrupted event replays from its durable position.
+
+The initial capacity-one/many-source integration test compiles but cannot run in
+the current sandbox. Zero/one matches, repeated aliases, interrupted enumeration
+and crash replay, concurrent relation changes and early-checkpoint barriers still
+need test-first slices against accessible MongoDB fixtures before ticket closure.
