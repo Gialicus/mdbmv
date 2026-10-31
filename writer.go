@@ -36,7 +36,8 @@ type Tenure struct {
 	lost          bool               // protected by writer.mu
 	sourceRunning bool               // protected by writer.mu
 	sourceCancel  context.CancelFunc // protected by writer.mu
-	sourceRun     sourceRun          // accessed only by the single active RunSource call
+	lookupRuns    map[string]*sourceRun
+	sourceRun     sourceRun // accessed only by the single active RunSource call
 }
 
 // LeaseSummary is the caller's cached observation, persisted on renewal.

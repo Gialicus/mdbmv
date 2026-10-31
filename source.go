@@ -14,7 +14,25 @@ import (
 // and initialized durable position are required; the caller owns lease renewal.
 // It borrows the client and returns after its reader and cursor have stopped.
 // Canceling does not drain volatile work: it remains covered by durable replay.
-func (t *Tenure) RunSource(ctx context.Context) error {
+func (t *Tenure) RunSource(ctx context.Context) error { return t.runStreams(ctx, false) }
+
+func (t *Tenure) runSource(ctx context.Context, opened chan<- struct{}) error {
+	var err error
+	for {
+		err = t.retrySource(ctx, func() error {
+			state, e := t.loadSourcePosition(ctx)
+			if e != nil {
+				return e
+			}
+			return t.sourceEpoch(ctx, state, opened)
+		}, &t.sourceRun)
+		if !errors.Is(err, errSourceReopen) {
+			return err
+		}
+	}
+}
+
+func (t *Tenure) runStreams(ctx context.Context, lookups bool) error {
 	w := t.writer
 	w.mu.Lock()
 	if t.sourceRunning {
@@ -27,17 +45,10 @@ func (t *Tenure) RunSource(ctx context.Context) error {
 	w.mu.Unlock()
 	defer func() { cancel(); w.mu.Lock(); t.sourceRunning = false; t.sourceCancel = nil; w.mu.Unlock() }()
 	var err error
-	for {
-		err = t.retrySource(runCtx, func() error {
-			state, e := t.loadSourcePosition(runCtx)
-			if e != nil {
-				return e
-			}
-			return t.sourceEpoch(runCtx, state)
-		}, &t.sourceRun)
-		if !errors.Is(err, errSourceReopen) {
-			break
-		}
+	if lookups {
+		err = t.runAllStreams(runCtx)
+	} else {
+		err = t.runSource(runCtx, nil)
 	}
 
 	w.mu.Lock()
@@ -59,7 +70,7 @@ func (t *Tenure) RunSource(ctx context.Context) error {
 
 // Each invocation owns fresh buffers and one reader. Explicit reopen waits for
 // the old reader to finish before abandoning its epoch and reading durable state.
-func (t *Tenure) sourceEpoch(parent context.Context, state sourcePosition) error {
+func (t *Tenure) sourceEpoch(parent context.Context, state sourcePosition, opened chan<- struct{}) error {
 	w := t.writer
 	o := w.config.Options
 	opts := options.ChangeStream().SetBatchSize(int32(o.StreamBatchSize)).SetCollation(*binaryCollation()).SetMaxAwaitTime(min(250*time.Millisecond, w.store.timeout/2))
@@ -78,6 +89,12 @@ func (t *Tenure) sourceEpoch(parent context.Context, state sourcePosition) error
 	cancelOpen()
 	if err != nil {
 		return classifySourceError(err)
+	}
+	if opened != nil {
+		select {
+		case opened <- struct{}{}:
+		default:
+		}
 	}
 	ctx, cancel := context.WithCancel(parent)
 	b := newSourceBuffer(int(o.MaxBufferSize))

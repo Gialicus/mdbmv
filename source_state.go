@@ -13,6 +13,7 @@ import (
 var errSourceReopen = errors.New("source durable state changed; discard epoch and reopen")
 
 type sourcePosition struct {
+	collection           string
 	generation, revision int64
 	position             bson.Raw
 }
@@ -27,9 +28,12 @@ func (t *Tenure) sourceAuthority() error {
 	return nil
 }
 func (t *Tenure) readSourceResume(ctx context.Context) (bson.Raw, error) {
+	return t.readStreamResume(ctx, t.writer.config.Source.Collection)
+}
+func (t *Tenure) readStreamResume(ctx context.Context, collection string) (bson.Raw, error) {
 	w := t.writer
 	var r bson.Raw
-	err := w.store.db.Collection(resumesCollection).FindOne(ctx, bson.D{{Key: "viewName", Value: w.config.ViewName}, {Key: "collection", Value: w.config.Source.Collection}}, options.FindOne().SetCollation(binaryCollation())).Decode(&r)
+	err := w.store.db.Collection(resumesCollection).FindOne(ctx, bson.D{{Key: "viewName", Value: w.config.ViewName}, {Key: "collection", Value: collection}}, options.FindOne().SetCollation(binaryCollation())).Decode(&r)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return nil, setupError(StateMismatch, "source resume record missing", err)
 	}
@@ -60,6 +64,9 @@ func (t *Tenure) checkSourcePhase(ctx context.Context) error {
 	return nil
 }
 func (t *Tenure) loadSourcePosition(ctx context.Context) (sourcePosition, error) {
+	return t.loadStreamPosition(ctx, t.writer.config.Source.Collection)
+}
+func (t *Tenure) loadStreamPosition(ctx context.Context, collection string) (sourcePosition, error) {
 	w := t.writer
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -76,11 +83,11 @@ func (t *Tenure) loadSourcePosition(ctx context.Context) (sourcePosition, error)
 	if err := t.checkSourcePhase(bounded); err != nil {
 		return state, err
 	}
-	r, err := t.readSourceResume(bounded)
+	r, err := t.readStreamResume(bounded, collection)
 	if err != nil {
 		return state, err
 	}
-	state = sourcePosition{generation: r.Lookup("resumeGeneration").Int64(), revision: r.Lookup("revision").Int64(), position: append(bson.Raw(nil), r.Lookup("position").Document()...)}
+	state = sourcePosition{collection: collection, generation: r.Lookup("resumeGeneration").Int64(), revision: r.Lookup("revision").Int64(), position: append(bson.Raw(nil), r.Lookup("position").Document()...)}
 	if state.position.Lookup("kind").StringValue() == "uninitialized" {
 		return state, setupError(RefreshRequired, "source position is uninitialized", nil)
 	}
@@ -93,7 +100,7 @@ func (t *Tenure) checkSourcePosition(ctx context.Context, s sourcePosition) erro
 	if err := t.checkSourcePhase(ctx); err != nil {
 		return err
 	}
-	r, err := t.readSourceResume(ctx)
+	r, err := t.readStreamResume(ctx, t.positionCollection(s))
 	if err != nil {
 		return err
 	}
@@ -148,7 +155,7 @@ func (t *Tenure) checkpointSource(ctx context.Context, state sourcePosition, tok
 		if err := t.checkSourcePhase(ctx); err != nil {
 			return err
 		}
-		filter := bson.D{{Key: "viewName", Value: w.config.ViewName}, {Key: "collection", Value: w.config.Source.Collection}, {Key: "resumeGeneration", Value: state.generation}, {Key: "revision", Value: state.revision}, {Key: "schemaVersion", Value: int32(2)}, {Key: "configFingerprint", Value: w.config.Fingerprint()}}
+		filter := bson.D{{Key: "viewName", Value: w.config.ViewName}, {Key: "collection", Value: t.positionCollection(state)}, {Key: "resumeGeneration", Value: state.generation}, {Key: "revision", Value: state.revision}, {Key: "schemaVersion", Value: int32(2)}, {Key: "configFingerprint", Value: w.config.Fingerprint()}}
 		set := bson.D{{Key: "position", Value: literal(bson.D{{Key: "kind", Value: "resumeAfter"}, {Key: "value", Value: token}})}, {Key: "revision", Value: literal(state.revision + 1)}, {Key: "lastCommitId", Value: literal(commitID)}, {Key: "updatedAt", Value: "$$NOW"}}
 		result, err := w.store.db.Collection(resumesCollection).UpdateOne(ctx, filter, mongo.Pipeline{bson.D{{Key: "$set", Value: set}}}, options.UpdateOne().SetCollation(binaryCollation()))
 		if err != nil {
@@ -166,7 +173,7 @@ func (t *Tenure) checkpointSource(ctx context.Context, state sourcePosition, tok
 	// outside its session, adopting only this logical checkpoint's own commit ID.
 	bounded, cancel := context.WithTimeout(ctx, w.store.timeout)
 	defer cancel()
-	r, readErr := t.readSourceResume(bounded)
+	r, readErr := t.readStreamResume(bounded, t.positionCollection(state))
 	if readErr != nil {
 		return readErr
 	}
@@ -174,4 +181,11 @@ func (t *Tenure) checkpointSource(ctx context.Context, state sourcePosition, tok
 		return nil
 	}
 	return errSourceReopen
+}
+
+func (t *Tenure) positionCollection(s sourcePosition) string {
+	if s.collection != "" {
+		return s.collection
+	}
+	return t.writer.config.Source.Collection
 }
