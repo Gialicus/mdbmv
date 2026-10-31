@@ -421,3 +421,29 @@ func TestDeadLetterReplayReopensStableEpisodeAndNumericSuccessResolvesAll(t *tes
 		})
 	}
 }
+
+func TestDeadLetterRefreshResolvesDeletedSourceWithoutPreviousOutput(t *testing.T) {
+	for _, uri := range integrationURIs(t) {
+		t.Run(uri, func(t *testing.T) {
+			db, ctx := setupFixture(t, uri, nil)
+			c := oversizedConfig(t, ctx, db)
+			if err := mdbmv.Setup(ctx, db, []mdbmv.Config{c}); err != nil {
+				t.Fatal(err)
+			}
+			tenure := acquireTestTenure(t, ctx, newTestWriter(t, db, c), "orphaned-dead-letter")
+			if err := tenure.Apply(ctx, []bson.RawValue{rawID(t, 1)}, bson.Timestamp{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Collection("orders").DeleteOne(ctx, bson.D{{Key: "_id", Value: 1}}); err != nil {
+				t.Fatal(err)
+			}
+			// No stream ever observed this deletion. It precedes Run's new refresh boundary,
+			// and neither source nor output enumeration contains the failed identity.
+			runTestView(t, ctx, tenure)
+			awaitRefresh(t, ctx, db)
+			if deadLetterCount(t, ctx, db, bson.D{{Key: "resolved", Value: true}}) != 1 {
+				t.Fatal("refresh did not retry the absent dead-lettered identity")
+			}
+		})
+	}
+}

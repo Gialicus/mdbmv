@@ -115,6 +115,11 @@ func (t *Tenure) viewEpoch(parent context.Context, refresh bool, completed chan<
 		if err := t.scanRefresh(ctx, generation, boundary, w.config.ViewName, "reconciling"); err != nil {
 			return err
 		}
+		// A failed ID can disappear without ever having had output, so neither
+		// source nor output enumeration alone can reconcile every old episode.
+		if err := t.scanRefresh(ctx, generation, boundary, deadLettersCollection, "reconciling"); err != nil {
+			return err
+		}
 		if err := t.refreshTransaction(ctx, generation, "reconciling", func(ctx context.Context) error { return t.setRefreshPhase(ctx, "catchingUp", nil) }); err != nil {
 			return err
 		}

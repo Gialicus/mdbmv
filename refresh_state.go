@@ -145,7 +145,13 @@ func (t *Tenure) scanRefresh(ctx context.Context, generation int64, boundary bso
 	sc := mongo.NewSessionContext(ctx, session)
 	bounded, cancel := context.WithTimeout(sc, w.store.timeout)
 	// An ascending index cursor spans BSON types, unlike type-bracketed keysets.
-	cursor, err := w.store.db.Collection(collection).Find(bounded, bson.D{}, options.Find().SetProjection(bson.D{{Key: "_id", Value: 1}}).SetSort(bson.D{{Key: "_id", Value: 1}}).SetHint("_id_").SetCollation(binaryCollation()).SetBatchSize(1))
+	idField := "_id"
+	filter := bson.D{}
+	if collection == deadLettersCollection {
+		idField = "sourceId"
+		filter = bson.D{{Key: "viewName", Value: w.config.ViewName}, {Key: "resolved", Value: false}}
+	}
+	cursor, err := w.store.db.Collection(collection).Find(bounded, filter, options.Find().SetProjection(bson.D{{Key: idField, Value: 1}}).SetSort(bson.D{{Key: "_id", Value: 1}}).SetHint("_id_").SetCollation(binaryCollation()).SetBatchSize(1))
 	cancel()
 	if err != nil {
 		return err
@@ -162,7 +168,7 @@ func (t *Tenure) scanRefresh(ctx context.Context, generation int64, boundary bso
 		if !next {
 			return cursor.Err()
 		}
-		id := cursor.Current.Lookup("_id")
+		id := cursor.Current.Lookup(idField)
 		if id.Type == 0 {
 			return setupError(StateMismatch, "refresh ID missing", nil)
 		}
