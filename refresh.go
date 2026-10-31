@@ -134,12 +134,11 @@ func (t *Tenure) Run(ctx context.Context) error {
 }
 
 func (t *Tenure) refreshCounterFailure(ctx context.Context) error {
-	if ctx.Err() != nil {
-		// processStreams will retain this safety failure locally even when the
-		// canceled context prevents durable broken-state persistence.
-		return setupError(BrokenView, "CounterExhausted", errGuardExhausted)
-	}
-	return t.retrySource(ctx, func() error { return errGuardExhausted }, nil)
+	// Retain the already-known failure even if cancellation races the retry's
+	// admission check and prevents any durable broken-state persistence.
+	known := setupError(BrokenView, "CounterExhausted", errGuardExhausted)
+	err := t.retrySource(ctx, func() error { return errGuardExhausted }, nil)
+	return preferProcessingFailure(err, known)
 }
 
 // Refresh requests a full rebuild from the active Run and waits for its durable
