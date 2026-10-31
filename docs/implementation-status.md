@@ -8,7 +8,10 @@ namespace preflight, required indexes, durable compatibility checks, and atomic
 initialization. It does not start workers or materialize documents. Ticket 03 is
 resolved with fenced leases and current-state materialization. Ticket 04 is
 resolved with source processing and prefix checkpoints; see [source scope](source.md). Ticket 05 is resolved with lookup streams, bounded union fan-out and replay
-from per-collection checkpoints. Tickets 06–09 remain pending; full engine conformance is not claimed.
+from per-collection checkpoints. Ticket 06 is resolved with full baseline scan,
+reconciliation, finite catch-up and whole-view history recovery through
+`Run` / `Refresh`; see [refresh scope](refresh.md). Tickets 07–09 remain pending;
+full engine conformance is not claimed.
 
 ## Verified environment
 
@@ -47,3 +50,16 @@ MongoDB 8.0.32 on replica set and mongos; Go 1.27.3, driver v2.9.2.
 FAN-01..05 and lookup DDL pass at the confirmed `RunStreams` boundary. Static
 checks pass; independent Standards + Spec review has zero outstanding findings.
 See [review](reviews/ticket05.md) and [stream contract](source.md).
+
+
+## Ticket 06 verification
+
+Complete race-enabled suite on `9530d22`, all documented MongoDB fixtures and
+physical causal-shard pause enabled: **passed**, **240.567s**, **87.2% coverage**.
+The final counter-cancellation fallback in `3d02f20` passes the affected real
+MongoDB safety/counter tests with the race detector (**10.370s**, no skips).
+Static checks pass. Independent Standards and Spec review through `3d02f20`:
+**0 outstanding findings on each axis**. REF-01..08, explicit refresh retries,
+default/optional takeover, lease loss, readiness during refresh and DDL during
+scan are mapped in [conformance](conformance.md). See [review](reviews/ticket06.md)
+for corrected safety races and evidence limits.

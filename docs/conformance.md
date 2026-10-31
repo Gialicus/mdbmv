@@ -225,3 +225,57 @@ the drop token. See [stream limits](source.md) and the independent
 The dedicated fixture containers/network were removed after validation; unrelated
 Docker services were left running. Baseline/full refresh, document dead letters,
 complete lifecycle, failover and rolling upgrades remain tickets 06–09.
+
+
+## Ticket 06 scenario mapping
+
+Boundary: `Tenure.Run(ctx)` / `Tenure.Refresh(ctx)`, confirmed by the user.
+Environment: Go 1.27.3, Go driver v2.9.2, MongoDB 8.0.32 replica set and
+mongos. Each listed scenario executes on both deployments.
+
+| Scenario | Integration evidence |
+| --- | --- |
+| REF-01 mandatory initial baseline | `TestRefreshFirstStartBuildsBaselineWithoutLeadershipPolicy` |
+| REF-02 interruption at preparing/scanning/reconciling/catchingUp/completion and between batch commits | `TestRefreshInterruptedPhasesRestartWholeBaseline` |
+| REF-03 concurrent source/lookup changes during scan and reconciliation; insertion behind the scan; same cursors after completion | `TestRefreshFullStagingAllowsScanAndFiniteCatchup` |
+| REF-04 idle timestamp boundary survives takeover and covers writes with no reader | `TestRefreshIdleBoundaryResumesAcrossTakeover` |
+| REF-05 full capacity-one staging, continuous source traffic and finite catch-up; bypass scheduling delay | `TestRefreshFullStagingAllowsScanAndFiniteCatchup` |
+| REF-06 history loss at source/lookup opening and during active processing resets all stream generations | `TestRefreshHistoryLossRestartsAllStreamGenerations` |
+| REF-07 acquisition preserves partial refresh; takeover policy false still restarts it | `TestRefreshInterruptedPhasesRestartWholeBaseline` |
+| REF-08 source/output scans across BSON types, including null | `TestRefreshScansAndReconcilesAcrossBSONTypes` |
+| Default takeover policy and explicit refresh serialization | `TestRefreshDefaultTakeoverRebuildsCompletedBaseline`, `TestRefreshConcurrentRequestsEachComplete` |
+| Refresh retry budget, automatic recovery after call failure, catch-up failures | `TestRefreshRetriesInfrastructureBeforeFailingCall`, `TestRefreshExhaustedCallSchedulesAutomaticAttempt`, `TestRefreshCatchupFailureUsesRefreshRetryBudget` |
+| Phase reservation, renewal/readiness, lease loss and counter exhaustion | `TestRefreshRejectsExternalMaterializationDuringScan`, `TestRefreshLeaseLossStopsScanAndKeepsRecoveryMarker`, `TestRefreshCounterExhaustionFailsClosed` |
+| Caller stops waiting; Run retains rebuild ownership | `TestRefreshCanceledWaiterReportsFailureAndRunFinishesRebuild` |
+| Safety errors survive refresh admission, concurrent query errors and cancellation | `TestRefreshRequestCannotDiscardRetiredTerminalFailure`, `TestRefreshQueryFailureCannotHideReaderSafetyFailure`, `TestRefreshCancellationCannotDiscardTerminalFailure` |
+| Observed namespace DDL during scan stops the view | `TestRefreshObservedDDLBreaksDuringScan` |
+
+All targeted cases above pass with the race detector. Complete-suite and final
+correction verification are recorded below. See [refresh limits](refresh.md)
+and [independent review](reviews/ticket06.md). Document isolation, lifecycle and
+full deployment conformance remain tickets 07–09.
+
+
+## Ticket 06 verification
+
+2026-10-31: complete suite on candidate `9530d22`, with every documented
+positive/negative/authenticated fixture and `MDBMV_TEST_CAUSAL_LAG=1`:
+`go test -race -coverprofile=... -json ./...` **passed**, **240.567s**,
+**87.2% statement coverage**. The only three skips are the replica-set branches
+of sharding-only tests; each executes through mongos. No fixture was missing.
+
+The final isolated counter-admission cancellation correction `3d02f20` was then
+verified with the real replica-set/mongos race suite covering counter exhaustion,
+terminal errors across refresh requests, concurrent query failures and caller
+cancellation: **passed**, **10.370s**, no skips. This targeted run follows the
+complete suite; it is not represented as a second full-suite run on `3d02f20`.
+Both independent review axes inspected the final correction and report **zero
+outstanding findings**. `go vet`, gofmt, shell syntax and diff checks pass on the
+final code.
+
+Versions were verified directly: Go **1.27.3** darwin/arm64, driver **v2.9.2**,
+MongoDB **8.0.32** for both replica set and mongos. Earlier candidates exposed
+and corrected terminal-error loss and a takeover-test synchronization assumption;
+the results above apply to the corrected candidates, rather than those earlier
+runs. The dedicated fixture containers/network are removed after validation;
+unrelated Docker services remain untouched.
