@@ -1,5 +1,8 @@
 # MongoDB integration fixtures
 
+The separate [three-voter election and rolling-patch harness](deployment-testing.md)
+uses ports 27200–27202. Its smoke checks are not yet Engine acceptance evidence.
+
 Run `bash scripts/mongodb-test-env.sh start` from the repository root with Docker
 access. It creates dedicated `mdbmv-ticket02-*` containers and network, using the
 locally available `mongo:8.0` image (observed version **8.0.32**). It can be rerun

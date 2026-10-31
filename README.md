@@ -14,6 +14,9 @@ database setup, fenced leases, transactional materialization and a bounded sourc
 stream with durable prefix checkpoints. Lookup streams and full refresh are implemented; document isolation, dead letters and explicit offline repair are implemented;
 engine lifecycle, conservative cached health and bounded shutdown are implemented.
 Deployment failover/rolling-upgrade conformance remains ticket 09.
+Its [three-voter test harness](docs/deployment-testing.md) provides reproducible
+stepdown and rolling replacement of MongoDB 8.0 patches; Engine acceptance is
+still pending.
 
 ```go
 configs, err := mdbmv.ParseConfigs([]byte(`[
