@@ -25,6 +25,9 @@ observable MongoDB results and external Docker fault controls. Awaiting the
 explicit boundary confirmation required by the invoked TDD skill before adding
 these new tests. This does not mark DEPLOY-01/02 as passed.
 
+2026-10-31: user confirmed the proposed public Engine/real MongoDB/external
+fault-control test boundaries. Deployment implementation and final review resume.
+
 ## Partial verification evidence
 
 2026-10-31: clean three-voter start/stepdown/rolling-upgrade smoke passed for

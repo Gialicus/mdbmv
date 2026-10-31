@@ -13,10 +13,10 @@ Implemented slices cover configuration validation, canonical fingerprints, and
 database setup, fenced leases, transactional materialization and a bounded source
 stream with durable prefix checkpoints. Lookup streams and full refresh are implemented; document isolation, dead letters and explicit offline repair are implemented;
 engine lifecycle, conservative cached health and bounded shutdown are implemented.
-Deployment failover/rolling-upgrade conformance remains ticket 09.
-Its [three-voter test harness](docs/deployment-testing.md) provides reproducible
-stepdown and rolling replacement of MongoDB 8.0 patches; Engine acceptance is
-still pending.
+The [deployment harness](docs/deployment-testing.md) exercises Engine convergence
+across actual primary stepdown and rolling MongoDB 8.0.16 → 8.0.32 replacement,
+plus sharded inputs through mongos. See the [complete scenario matrix](docs/conformance-matrix.md)
+and [verification evidence](docs/conformance.md) for tested scope.
 
 ```go
 configs, err := mdbmv.ParseConfigs([]byte(`[
@@ -72,4 +72,4 @@ GOCACHE=/tmp/mdbmv-build go vet ./...
 
 Setup tests run on MongoDB 8.0.32 replica set and mongos, with additional
 authenticated and negative fixtures. See [test environment](docs/test-environment.md)
-and [scenario evidence](docs/conformance.md). Full-engine conformance remains pending.
+and [scenario evidence](docs/conformance.md). Deployment and scenario evidence is recorded in [conformance](docs/conformance.md).

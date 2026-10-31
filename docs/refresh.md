@@ -73,7 +73,7 @@ refreshes. See
 [failure handling](errors.md).
 [Engine](lifecycle.md) supplies complete lifecycle admission/shutdown, cached
 health/metrics and automatic lease renewal around this per-tenure API.
-Deployment failover/rolling-upgrade proof remains ticket 09.
+Engine failover/rolling-patch evidence is in [deployment testing](deployment-testing.md).
 
 Integration tests exercise real MongoDB replica-set and mongos fixtures. Crash
 scenarios cancel/join all workers after acknowledged durable commits, release

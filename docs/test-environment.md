@@ -1,7 +1,7 @@
 # MongoDB integration fixtures
 
 The separate [three-voter election and rolling-patch harness](deployment-testing.md)
-uses ports 27200–27202. Its smoke checks are not yet Engine acceptance evidence.
+uses ports 27200–27202. Its opt-in Engine test requires a fresh initial-patch fixture for each full run.
 
 Run `bash scripts/mongodb-test-env.sh start` from the repository root with Docker
 access. It creates dedicated `mdbmv-ticket02-*` containers and network, using the
@@ -80,3 +80,26 @@ If the test process is killed without running cleanup, run `docker unpause` for
 the paused dedicated `mdbmv-ticket02-shard` or `mdbmv-ticket02-lagshard` before
 reusing the fixture, or stop/recreate the dedicated fixtures. Do not run another
 suite concurrently during server fault injection or shard suspension.
+
+## Complete deployment acceptance run
+
+Create a fresh three-voter fixture in addition to the fixtures above, and enable
+both deployment and physical-shard flags. `-count=1` disables cached results.
+
+```sh
+bash scripts/mongodb-deployment-env.sh stop
+bash scripts/mongodb-deployment-env.sh start
+MDBMV_TEST_DEPLOYMENT=1 \
+MDBMV_TEST_CAUSAL_LAG=1 \
+MDBMV_TEST_URIS='mongodb://127.0.0.1:27180/?directConnection=true,mongodb://127.0.0.1:27181/' \
+MDBMV_NEGATIVE_TEST_URIS='mongodb://127.0.0.1:27182/,mongodb://127.0.0.1:27183/?directConnection=true,mongodb://127.0.0.1:27184/?directConnection=true' \
+MDBMV_AUTH_TEST_URI='mongodb://root:fixture@127.0.0.1:27185/?directConnection=true&authSource=admin' \
+GOCACHE=/tmp/mdbmv-build go test -count=1 -race -cover -timeout=20m -json ./...
+bash scripts/mongodb-deployment-env.sh stop
+bash scripts/mongodb-test-env.sh stop
+```
+
+The deployment test performs the actual rolling replacement. `start` alone
+preserves existing member versions, so its preceding `stop` is necessary for a
+repeatable complete upgrade. Result reports must identify the tested versions,
+skipped branches and test revision. All controls require Docker socket access.

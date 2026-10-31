@@ -7,8 +7,9 @@ Status: setup capabilities are implemented and exercised on driver v2.9.2 with M
 isolation, dead letters and offline repair. [Setup API and tested mappings](setup.md).
 Ticket 08 verifies automatic renewal, Engine lifecycle, cached health, observer
 delivery and bounded shutdown; see [lifecycle](lifecycle.md). Ticket 09 provides
-the [three-voter deployment harness](deployment-testing.md); active Engine
-election/rolling-patch acceptance remains pending.
+the [three-voter deployment harness](deployment-testing.md) and Engine tests for
+actual elections, rolling patches and sharded inputs; see the
+[scenario matrix](conformance-matrix.md) and [run evidence](conformance.md).
 
 ## Version selection and support policy
 
@@ -35,8 +36,8 @@ BSON APIs and type contracts are documented in the [versioned BSON package](http
 ## Causal lower bound: implementation evidence and required proof
 
 Advancing operation time alone would be insufficient if the first transaction statement omitted `afterClusterTime`. In the pinned source, `Operation.addReadConcern` uses the transaction's read concern on transaction start and adds session operation time as `afterClusterTime` for a causally consistent session. This includes a transaction whose first statement is the lease-guard write. This source inspection supports the proposed mapping; `TestWriterTransfersCausalChainAcrossSessions` now verifies the first guard's wire read concern and current-state results on both deployments (CAUSAL-02 at the writer boundary). Ticket 04 additionally verifies delivered-event bounds and a physically paused
-lookup shard on a second shard through mongos (CAUSAL-01). Replica elections
-remain pending. Do not use the session option for snapshot *sessions*, which is distinct from transaction snapshot read concern. [Pinned operation implementation](https://raw.githubusercontent.com/mongodb/mongo-go-driver/v2.9.2/x/mongo/driver/operation.go).
+lookup shard on a second shard through mongos (CAUSAL-01). Ticket 09 verifies
+the event bound before actual replica elections with Engine processing. Do not use the session option for snapshot *sessions*, which is distinct from transaction snapshot read concern. [Pinned operation implementation](https://raw.githubusercontent.com/mongodb/mongo-go-driver/v2.9.2/x/mongo/driver/operation.go).
 
 Use explicit commit retries for `UnknownTransactionCommitResult`, retaining the same session/transaction and blocking later view transactions. On exhausted resolution budget, invalidate the tenure and reacquire before replay. `WithTransaction` owns retries and can rerun its callback; it is not a substitute for the engine's retry-round and tenure-loss protocol. [Pinned session implementation](https://raw.githubusercontent.com/mongodb/mongo-go-driver/v2.9.2/mongo/session.go).
 
@@ -56,7 +57,8 @@ The eventual privilege matrix needs source/lookup `find` and `changeStream`; eng
 
 Exact sharding-key inspection needs an explicit, tested metadata strategy through mongos. `config.collections` exposes routing metadata, but MongoDB labels the config schema internal and changeable. Do not assume `listCollections` proves the exact shard key. An adapter using config metadata must isolate that dependence to the targeted server family, request read-only metadata access, validate document shape and fail closed. This is a preflight implementation risk, not proof that sharding is supported. [MongoDB config database reference](https://www.mongodb.com/docs/v8.0/reference/config-database/).
 
-MongoDB 8.0 documents `$lookup` inside transactions targeting sharded collections, so this core requirement has a documented server capability. It still needs DEPLOY-02 tests for the engine's exact pipeline and causal/fencing protocol. [MongoDB 8.0 lookup reference](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/lookup/).
+MongoDB 8.0 documents `$lookup` inside transactions targeting sharded collections, so this core requirement has a documented server capability. DEPLOY-02 now exercises the Engine pipeline on physically separated sharded inputs,
+complementing the suspended-shard and old-writer fencing tests. [MongoDB 8.0 lookup reference](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/lookup/).
 
 ## Gaps and feasibility findings
 
@@ -67,5 +69,6 @@ No normative contradiction was established by this review. The following are unr
 - Writer projection uses `$type` missing detection and separate projected lookups in one snapshot; BSON undefined and 9 MiB unused source/foreign fields are covered. Ticket 07 adds singleton isolation and origin-aware classification; see
   [error mapping and operator recovery](errors.md).
 - Full-refresh scanning, staging, catch-up and interruption are exercised by ticket 06; see [refresh](refresh.md) and [conformance](conformance.md).
-- The source scenario report also records 8.0 source-stream evidence in both topologies. A conforming full-engine release still requires the remaining scenario matrix, including failover and rolling patches.
+- The source scenario report also records 8.0 source-stream evidence in both topologies. The current [matrix](conformance-matrix.md) maps every required scenario; final
+  run and review evidence is recorded in [conformance](conformance.md).
 - Earlier sandboxed attempts failed at Go proxy DNS, Docker socket access and Git initialization. A later retry with sandbox escalation succeeded for all three. The environment is now reproducible via `scripts/mongodb-test-env.sh`; setup evidence is recorded separately from pending full-engine acceptance.
