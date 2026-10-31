@@ -319,6 +319,10 @@ func TestEngineRefreshRechecksShutdownAfterWaitingForWriter(t *testing.T) {
 			}}
 			db, ctx := setupFixture(t, uri, monitor)
 			config := engineConfig()
+			// Keep the operation alive until Stop cancels it; the short default
+			// can expire while mongos is busy before the assertion runs.
+			operation := int64(5000)
+			config.Options.OperationTimeoutMs = &operation
 			var engine mdbmv.Engine
 			cleanupEngine(t, &engine)
 			if err := engine.Start(ctx, db, []mdbmv.Config{config}, nil); err != nil {

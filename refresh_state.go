@@ -91,7 +91,9 @@ func (t *Tenure) prepareRefresh(ctx context.Context) (int64, bson.Timestamp, err
 	})
 	// transaction remembers the acknowledged prepare session's operationTime.
 	if err == nil {
-		t.runtimeEvent("refresh_phase", "", "refresh_total", 1)
+		if t.runtime != nil {
+			t.runtime.emit(Event{Kind: "refresh_phase", ViewName: w.config.ViewName, Phase: "preparing", Metric: "refresh_total", Value: 1})
+		}
 	}
 	return generation, w.causal, err
 }
