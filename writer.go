@@ -19,6 +19,7 @@ import (
 // per lifecycle, after Setup. It borrows the database and launches no tasks.
 // All tenures from a writer share serialization and the causal chain.
 type Writer struct {
+	runtime     *runtimeView
 	mu          sync.Mutex
 	store       setupDatabase
 	config      NormalizedConfig

@@ -2,20 +2,11 @@ package mdbmv
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
-)
-
-const (
-	AlreadyStarted        ErrorCode = "AlreadyStarted"
-	UnknownView           ErrorCode = "UnknownView"
-	ShuttingDown          ErrorCode = "ShuttingDown"
-	ShutdownFlushFailed   ErrorCode = "ShutdownFlushFailed"
-	ShutdownCleanupFailed ErrorCode = "ShutdownCleanupFailed"
 )
 
 // StopOptions selects a drain deadline. Nil uses a normal 30 second drain.
@@ -145,6 +136,8 @@ func prepareCycle(ctx context.Context, db *mongo.Database, configs []Config, obs
 			return nil, err
 		}
 		r := newRuntimeView(w.config, c.emit)
+		w.runtime = r
+		r.intakeStop = c.stop
 		w.store.closeContext = func() (context.Context, context.CancelFunc) { return r.cleanupContext(w.store.timeout) }
 		w.store.recordCleanup = r.cleanupError
 		c.views = append(c.views, &engineView{writer: w, identity: identity, runtime: r, refresh: make(chan struct{}, 1), done: make(chan struct{})})
@@ -245,6 +238,9 @@ func (e *Engine) RefreshFullView(ctx context.Context, name string) error {
 	if errorCode(terminal) == BrokenView {
 		return terminal
 	}
+	if sticky := v.writerFailure(nil); sticky != nil {
+		return sticky
+	}
 	if t == nil {
 		return setupError(NotLeader, "view has no local tenure", nil)
 	}
@@ -263,17 +259,9 @@ func (e *Engine) RefreshFullView(ctx context.Context, name string) error {
 	if lost {
 		return setupError(NotLeader, "local tenure lost authority", nil)
 	}
-	err := t.Refresh(ctx)
-	if err != nil && errorCode(err) != RefreshFailed {
+	err := t.refresh(ctx, c.stop)
+	if err != nil && errorCode(err) != RefreshFailed && errorCode(err) != ShuttingDown && errorCode(err) != NotLeader && errorCode(err) != BrokenView {
 		return setupError(RefreshFailed, "admitted refresh failed", err)
 	}
 	return err
-}
-
-func errorCode(err error) ErrorCode {
-	var public *Error
-	if errors.As(err, &public) {
-		return public.Code
-	}
-	return ""
 }

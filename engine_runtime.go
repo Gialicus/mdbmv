@@ -37,6 +37,11 @@ func (c *engineCycle) observeEvents() {
 		select {
 		case <-c.ctx.Done():
 			return
+		default:
+		}
+		select {
+		case <-c.ctx.Done():
+			return
 		case event := <-c.events:
 			if c.observer != nil {
 				func() { defer func() { _ = recover() }(); c.observer.TryEmit(event) }()
@@ -57,8 +62,10 @@ type runtimeView struct {
 	streams         map[string]runtimeStream
 	refreshing      bool
 	authorized      bool
+	brokenReason    string
 	retrying        int
 	drain           chan struct{}
+	intakeStop      <-chan struct{}
 	drained         chan struct{}
 	drainOnce       sync.Once
 	draining        bool
@@ -182,4 +189,18 @@ func (t *Tenure) runtimeRetry(wait func() error) error {
 		defer func() { t.runtime.mu.Lock(); t.runtime.retrying--; t.runtime.mu.Unlock() }()
 	}
 	return wait()
+}
+
+func (t *Tenure) intakeStopped() bool {
+	if t.draining() {
+		return true
+	}
+	if t.runtime != nil {
+		select {
+		case <-t.runtime.intakeStop:
+			return true
+		default:
+		}
+	}
+	return false
 }

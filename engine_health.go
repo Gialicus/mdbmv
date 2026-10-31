@@ -79,6 +79,7 @@ func (e *Engine) Health() Health {
 		r := v.runtime
 		r.mu.Lock()
 		authorized := r.authorized
+		brokenReason := r.brokenReason
 		vh.Streams = nil
 		vh.StreamsOpen = 0
 		vh.StreamsExpected = len(r.streams)
@@ -99,9 +100,14 @@ func (e *Engine) Health() Health {
 			vh.Mode = &mode
 		}
 		r.mu.Unlock()
+		if brokenReason != "" {
+			vh.Role = "broken"
+			vh.BrokenReason = &brokenReason
+			vh.Mode = nil
+		}
 		if errorCode(terminal) == BrokenView {
 			vh.Role = "broken"
-			reason := terminal.(*Error).Message
+			reason := "view requires operator repair"
 			vh.BrokenReason = &reason
 		}
 		ready := false

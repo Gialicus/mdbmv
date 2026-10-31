@@ -43,7 +43,6 @@ func (c *engineCycle) runView(v *engineView) {
 		case <-stop:
 			stopping = true
 			stop = nil
-			v.runtime.beginDrain()
 			if tenure == nil {
 				return
 			}
@@ -56,10 +55,9 @@ func (c *engineCycle) runView(v *engineView) {
 				v.mu.Unlock()
 				// Renewal remains active until shutdown cancels this worker.
 			} else {
-				terminal = nil
+				terminal = v.writerFailure(err)
 				code := errorCode(err)
-				if code == BrokenView || code == StateMismatch || code == ConfigMismatch || code == ObservedNamespaceChanged || code == MalformedChangeEvent || code == UnsupportedChangeEvent {
-					terminal = setupError(BrokenView, "view requires operator repair", err)
+				if terminal != nil {
 					kind := "state_failure"
 					if code == ObservedNamespaceChanged {
 						kind = "namespace_failure"
@@ -81,6 +79,12 @@ func (c *engineCycle) runView(v *engineView) {
 			}
 		case <-timer.C:
 			tickStarted := time.Now()
+			select {
+			case <-c.stop:
+				stopping = true
+				stop = nil
+			default:
+			}
 			if tenure == nil && terminal == nil && !stopping {
 				var err error
 				tenure, err = v.writer.Acquire(c.ctx, c.id)
@@ -96,8 +100,8 @@ func (c *engineCycle) runView(v *engineView) {
 					v.mu.Unlock()
 					c.emit(Event{Kind: "lease_acquired", ViewName: v.writer.config.ViewName})
 					runDone, runCancel = launchTenure(c.ctx, tenure)
-				} else if errorCode(err) == BrokenView || errorCode(err) == StateMismatch || errorCode(err) == ConfigMismatch || errorCode(err) == UnsupportedDeployment {
-					terminal = setupError(BrokenView, "view requires operator repair", err)
+				} else {
+					terminal = v.writerFailure(err)
 					v.mu.Lock()
 					v.terminal = terminal
 					v.mu.Unlock()
@@ -110,14 +114,24 @@ func (c *engineCycle) runView(v *engineView) {
 				summary.Ready = summary.Ready && !stalled
 				if err := tenure.Renew(c.ctx, summary); err != nil {
 					runCancel()
+					var runErr error
 					if runDone != nil {
-						<-runDone
+						runErr = <-runDone
 						runDone = nil
 					}
-					tenure = nil
+					terminal = v.writerFailure(runErr)
 					v.mu.Lock()
+					v.terminal = terminal
+					if v.runtime.isDraining() {
+						select {
+						case <-v.runtime.drained:
+						default:
+							v.terminal = preferProcessingFailure(err, runErr)
+						}
+					}
 					v.tenure = nil
 					v.mu.Unlock()
+					tenure = nil
 					c.emit(Event{Kind: "lease_lost", ViewName: v.writer.config.ViewName, Outcome: string(errorCode(err))})
 				}
 			}
@@ -164,7 +178,7 @@ func (c *engineCycle) shutdown(ctx context.Context, o StopOptions) error {
 				t := v.tenure
 				terminal := v.terminal
 				v.mu.Unlock()
-				if terminal != nil && !errors.Is(terminal, context.Canceled) {
+				if terminal != nil {
 					flushErr = terminal
 					break waitDrain
 				}
@@ -252,4 +266,19 @@ func launchTenure(parent context.Context, t *Tenure) (chan error, context.Cancel
 	done := make(chan error, 1)
 	go func() { defer cancel(); done <- t.Run(ctx) }()
 	return done, cancel
+}
+
+// Writer is the single source of sticky safety classification. Engine must not
+// maintain a second, inevitably divergent list of public safety codes.
+func (v *engineView) writerFailure(cause error) error {
+	v.writer.mu.Lock()
+	broken := v.writer.brokenCause
+	v.writer.mu.Unlock()
+	if broken == nil && errorCode(cause) == BrokenView {
+		broken = cause
+	}
+	if broken != nil {
+		return setupError(BrokenView, "view requires operator repair", broken)
+	}
+	return nil
 }

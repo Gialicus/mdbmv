@@ -202,7 +202,7 @@ func (t *Tenure) retrySource(ctx context.Context, fn func() error, progress *sou
 			w := t.writer
 			w.mu.Lock()
 			e := t.updateLease(ctx, true, counterBrokenUpdate())
-			w.brokenCause = setupError(BrokenView, "CounterExhausted", nil)
+			w.setBroken(setupError(BrokenView, "CounterExhausted", nil))
 			t.revoke()
 			w.mu.Unlock()
 			if e != nil {
@@ -210,15 +210,7 @@ func (t *Tenure) retrySource(ctx context.Context, fn func() error, progress *sou
 			}
 			return setupError(BrokenView, "CounterExhausted", nil)
 		}
-		if t.runtime != nil {
-			t.runtime.mu.Lock()
-			t.runtime.retrying++
-			t.runtime.mu.Unlock()
-		}
-		waitErr := func() error {
-			if t.runtime != nil {
-				defer func() { t.runtime.mu.Lock(); t.runtime.retrying--; t.runtime.mu.Unlock() }()
-			}
+		waitErr := t.runtimeRetry(func() error {
 			if (attempt+1)%o.FlushAttemptLimit == 0 {
 				t.runtimeEvent("retry_exhausted", "", "retry_round_total", 1)
 				timer := time.NewTimer(time.Duration(o.RetryMaxMs) * time.Millisecond)
@@ -233,7 +225,7 @@ func (t *Tenure) retrySource(ctx context.Context, fn func() error, progress *sou
 				return err
 			}
 			return nil
-		}()
+		})
 		if waitErr != nil {
 			return waitErr
 		}

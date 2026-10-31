@@ -4,6 +4,8 @@ import (
 	"context"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/event"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"mdbmv"
 	"sync"
 	"sync/atomic"
@@ -149,6 +151,75 @@ func TestEngineStandbyReportsStallWithoutStealingHealthyLease(t *testing.T) {
 			}
 			awaitSource(t, ctx, func() bool { return engine.Health().Ready })
 			if err := holder.Release(ctx); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestEngineLocalSafetyCannotBeHiddenByReadyRemoteHolder(t *testing.T) {
+	for _, uri := range integrationURIs(t) {
+		t.Run(uri, func(t *testing.T) {
+			var conflict atomic.Bool
+			reached := make(chan struct{}, 1)
+			release := make(chan struct{})
+			var once sync.Once
+			defer once.Do(func() { close(release) })
+			monitor := &event.CommandMonitor{Started: func(ctx context.Context, e *event.CommandStartedEvent) {
+				if !conflict.Load() || e.CommandName != "aggregate" {
+					return
+				}
+				name, _ := e.Command.Lookup("aggregate").StringValueOK()
+				if name != "_mv_leases" {
+					return
+				}
+				select {
+				case reached <- struct{}{}:
+				default:
+				}
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			}}
+			db, ctx := setupFixture(t, uri, monitor)
+			config := engineConfig()
+			if err := mdbmv.Setup(ctx, db, []mdbmv.Config{config}); err != nil {
+				t.Fatal(err)
+			}
+			holder := acquireTestTenure(t, ctx, newTestWriter(t, db, config), "remote-ready")
+			runTestView(t, ctx, holder)
+			awaitRefresh(t, ctx, db)
+			if err := holder.Renew(ctx, mdbmv.LeaseSummary{Ready: true}); err != nil {
+				t.Fatal(err)
+			}
+			var engine mdbmv.Engine
+			cleanupEngine(t, &engine)
+			if err := engine.Start(ctx, db, []mdbmv.Config{config}, nil); err != nil {
+				t.Fatal(err)
+			}
+			awaitSource(t, ctx, func() bool { return engine.Health().Ready })
+			// Replacing a required index is a local safety failure. The next observation
+			// is held so no later Acquire can accidentally mask a missing sticky update.
+			if err := db.Collection("_mv_resume_tokens").Indexes().DropOne(ctx, "_mv_resume_view_coll_unique"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Collection("_mv_resume_tokens").Indexes().CreateOne(ctx, mongo.IndexModel{Keys: bson.D{{Key: "viewName", Value: 1}}, Options: options.Index().SetName("_mv_resume_view_coll_unique")}); err != nil {
+				t.Fatal(err)
+			}
+			conflict.Store(true)
+			select {
+			case <-reached:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			h := engine.Health()
+			if h.Ready || h.Views[0].Role != "broken" {
+				t.Fatalf("remote sample concealed local safety: %+v", h)
+			}
+			requireCode(t, engine.RefreshFullView(ctx, config.ViewName), mdbmv.BrokenView)
+			once.Do(func() { close(release) })
+			if err := engine.Stop(ctx, &mdbmv.StopOptions{Force: true}); err != nil {
 				t.Fatal(err)
 			}
 		})

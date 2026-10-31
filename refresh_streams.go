@@ -232,11 +232,11 @@ func (t *Tenure) epochPosition(ctx context.Context, name string, generation int6
 
 func (t *Tenure) stageEvents(ctx context.Context, s *stagedStream) error {
 	for ctx.Err() == nil {
-		if t.draining() {
+		if t.intakeStopped() {
 			return nil
 		}
 		s.io.Lock()
-		if t.draining() {
+		if t.intakeStopped() {
 			s.io.Unlock()
 			return nil
 		}
@@ -267,7 +267,7 @@ func (t *Tenure) stageEvents(ctx context.Context, s *stagedStream) error {
 			}
 			continue
 		}
-		if t.draining() {
+		if t.intakeStopped() {
 			s.cursor.Current = nil
 			s.io.Unlock()
 			return nil

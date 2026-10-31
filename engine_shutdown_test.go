@@ -163,3 +163,74 @@ func TestEngineNormalStopFinishesAcceptedFanoutAndKeepsRenewal(t *testing.T) {
 		})
 	}
 }
+
+func TestEngineRenewalFailureCannotReportSuccessfulDrain(t *testing.T) {
+	for _, uri := range integrationURIs(t) {
+		t.Run(uri, func(t *testing.T) {
+			fanout := make(chan struct{}, 1)
+			renewal := make(chan struct{}, 1)
+			var blockFanout, blockRenew atomic.Bool
+			monitor := &event.CommandMonitor{Started: func(ctx context.Context, e *event.CommandStartedEvent) {
+				if e.CommandName == "find" && blockFanout.Load() {
+					name, _ := e.Command.Lookup("find").StringValueOK()
+					if name == "orders" && e.Command.Lookup("filter", "$or").Type != 0 {
+						select {
+						case fanout <- struct{}{}:
+						default:
+						}
+						<-ctx.Done()
+					}
+				}
+				if e.CommandName == "update" && blockRenew.Load() {
+					updates, _ := e.Command.Lookup("updates").ArrayOK()
+					items, _ := updates.Values()
+					if len(items) > 0 {
+						pipeline, _ := items[0].Document().Lookup("u").ArrayOK()
+						stages, _ := pipeline.Values()
+						if len(stages) > 0 && stages[0].Document().Lookup("$set", "expiresAt").Type != 0 {
+							select {
+							case renewal <- struct{}{}:
+							default:
+							}
+							<-ctx.Done()
+						}
+					}
+				}
+			}}
+			db, ctx := setupFixture(t, uri, monitor)
+			config := engineConfig()
+			op := int64(2000)
+			config.Options.OperationTimeoutMs = &op
+			config.Lookups = []mdbmv.Lookup{{Collection: "customers", LocalField: "customerId", As: "customer", Fields: []string{"name"}}}
+			if err := db.CreateCollection(ctx, "customers"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Collection("customers").InsertOne(ctx, bson.D{{Key: "_id", Value: 1}, {Key: "name", Value: "old"}}); err != nil {
+				t.Fatal(err)
+			}
+			var engine mdbmv.Engine
+			cleanupEngine(t, &engine)
+			if err := engine.Start(ctx, db, []mdbmv.Config{config}, nil); err != nil {
+				t.Fatal(err)
+			}
+			awaitSource(t, ctx, func() bool { return engine.Health().Ready })
+			blockFanout.Store(true)
+			if _, err := db.Collection("customers").UpdateOne(ctx, bson.D{{Key: "_id", Value: 1}}, bson.D{{Key: "$set", Value: bson.D{{Key: "name", Value: "new"}}}}); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-fanout:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			blockRenew.Store(true)
+			select {
+			case <-renewal:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			err := engine.Stop(ctx, &mdbmv.StopOptions{Timeout: 5 * time.Second})
+			requireCode(t, err, mdbmv.ShutdownFlushFailed)
+		})
+	}
+}

@@ -1,5 +1,7 @@
 package mdbmv
 
+import "errors"
+
 // ErrorCode is a stable public classification, independent of diagnostic text.
 type ErrorCode string
 
@@ -36,4 +38,20 @@ const (
 	ObservedNamespaceChanged ErrorCode = "ObservedNamespaceChanged"
 	MalformedChangeEvent     ErrorCode = "MalformedChangeEvent"
 	UnsupportedChangeEvent   ErrorCode = "UnsupportedChangeEvent"
+)
+
+func errorCode(err error) ErrorCode {
+	var public *Error
+	if errors.As(err, &public) {
+		return public.Code
+	}
+	return ""
+}
+
+const (
+	AlreadyStarted        ErrorCode = "AlreadyStarted"
+	UnknownView           ErrorCode = "UnknownView"
+	ShuttingDown          ErrorCode = "ShuttingDown"
+	ShutdownFlushFailed   ErrorCode = "ShutdownFlushFailed"
+	ShutdownCleanupFailed ErrorCode = "ShutdownCleanupFailed"
 )

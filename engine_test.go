@@ -84,7 +84,8 @@ func TestEngineStopDrainsAcceptedEventsWithoutDebounce(t *testing.T) {
 			delay := int64(60000)
 			renew := int64(1000)
 			operation := int64(1000)
-			config.Options = &mdbmv.Options{DebounceMs: &delay, ThrottleMs: &delay, LockRenewIntervalMs: &renew, OperationTimeoutMs: &operation}
+			limit := int64(1)
+			config.Options = &mdbmv.Options{DebounceMs: &delay, ThrottleMs: &delay, LockRenewIntervalMs: &renew, OperationTimeoutMs: &operation, MaxBufferSize: &limit, MaxInFlightEvents: &limit}
 			var engine mdbmv.Engine
 			if err := engine.Start(ctx, db, []mdbmv.Config{config}, nil); err != nil {
 				t.Fatal(err)

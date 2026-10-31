@@ -10,7 +10,10 @@ import (
 
 var errViewDrained = errors.New("accepted view work drained")
 
-type refreshRequest struct{ result chan error }
+type refreshRequest struct {
+	result   chan error
+	shutdown <-chan struct{}
+}
 type viewRun struct {
 	requests chan refreshRequest
 	done     chan struct{}
@@ -52,6 +55,12 @@ func (t *Tenure) Run(ctx context.Context) error {
 					}
 					refresh = false
 				case request := <-requests:
+					select {
+					case <-request.shutdown:
+						request.result <- setupError(ShuttingDown, "refresh was queued at shutdown", nil)
+						continue
+					default:
+					}
 					cancel()
 					retiredErr := classifySourceError(<-done)
 					if processingFailurePriority(retiredErr) == 3 {
@@ -171,7 +180,14 @@ func (t *Tenure) refreshCounterFailure(ctx context.Context) error {
 
 // Refresh requests a full rebuild from the active Run and waits for its durable
 // completion. Cancellation stops waiting; Run retains ownership of the rebuild.
-func (t *Tenure) Refresh(ctx context.Context) error {
+func (t *Tenure) Refresh(ctx context.Context) error { return t.refresh(ctx, nil) }
+
+func (t *Tenure) refresh(ctx context.Context, shutdown <-chan struct{}) error {
+	select {
+	case <-shutdown:
+		return setupError(ShuttingDown, "engine is stopping", nil)
+	default:
+	}
 	t.writer.mu.Lock()
 	if err := t.sourceAuthority(); err != nil {
 		t.writer.mu.Unlock()
@@ -182,10 +198,20 @@ func (t *Tenure) Refresh(ctx context.Context) error {
 	if run == nil {
 		return setupError(NotRunning, "Run must be active before Refresh", nil)
 	}
-	request := refreshRequest{result: make(chan error, 1)}
+	request := refreshRequest{result: make(chan error, 1), shutdown: shutdown}
 	select {
 	case run.requests <- request:
+	case <-shutdown:
+		return setupError(ShuttingDown, "refresh was queued at shutdown", nil)
 	case <-run.done:
+		select {
+		case <-shutdown:
+			return setupError(ShuttingDown, "engine is stopping", nil)
+		default:
+		}
+		if shutdown != nil {
+			return setupError(NotLeader, "view runner stopped before admission", nil)
+		}
 		return setupError(NotRunning, "Run stopped", nil)
 	case <-ctx.Done():
 		return ctx.Err()

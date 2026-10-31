@@ -232,3 +232,76 @@ func TestEngineFailedConcurrentStartupIsSharedAndStopWaits(t *testing.T) {
 		})
 	}
 }
+
+func TestEngineCanceledRefreshWaiterCannotAdmitQueuedRefreshDuringStop(t *testing.T) {
+	for _, uri := range integrationURIs(t) {
+		t.Run(uri, func(t *testing.T) {
+			reached := make(chan struct{}, 1)
+			release := make(chan struct{})
+			var once sync.Once
+			defer once.Do(func() { close(release) })
+			var block atomic.Bool
+			monitor := &event.CommandMonitor{Started: func(ctx context.Context, e *event.CommandStartedEvent) {
+				if !block.Load() || e.CommandName != "find" {
+					return
+				}
+				name, _ := e.Command.Lookup("find").StringValueOK()
+				if name != "orders" || e.Command.Lookup("sort", "_id").Type == 0 {
+					return
+				}
+				select {
+				case reached <- struct{}{}:
+				default:
+				}
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			}}
+			db, ctx := setupFixture(t, uri, monitor)
+			config := engineConfig()
+			var engine mdbmv.Engine
+			cleanupEngine(t, &engine)
+			if err := engine.Start(ctx, db, []mdbmv.Config{config}, nil); err != nil {
+				t.Fatal(err)
+			}
+			awaitSource(t, ctx, func() bool { return engine.Health().Ready })
+			generation := refreshLease(t, ctx, db).Lookup("refreshGeneration").Int64()
+			block.Store(true)
+			firstCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			first := make(chan error, 1)
+			go func() { first <- engine.RefreshFullView(firstCtx, "orders_mv") }()
+			select {
+			case <-reached:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			cancel()
+			requireCode(t, <-first, mdbmv.RefreshFailed)
+			second := make(chan error, 1)
+			go func() { second <- engine.RefreshFullView(ctx, "orders_mv") }()
+			select {
+			case err := <-second:
+				t.Fatalf("queued refresh did not wait: %v", err)
+			case <-time.After(30 * time.Millisecond):
+			}
+			stopped := make(chan error, 1)
+			go func() { stopped <- engine.Stop(ctx, &mdbmv.StopOptions{Timeout: 2 * time.Second}) }()
+			select {
+			case err := <-second:
+				requireCode(t, err, mdbmv.ShuttingDown)
+			case <-time.After(time.Second):
+				t.Fatal("queued request ignored shutdown")
+			}
+			once.Do(func() { close(release) })
+			if err := <-stopped; err != nil {
+				t.Fatal(err)
+			}
+			after := refreshLease(t, ctx, db).Lookup("refreshGeneration").Int64()
+			if after != generation+1 {
+				t.Fatalf("shutdown admitted an extra rebuild: %d -> %d", generation, after)
+			}
+		})
+	}
+}

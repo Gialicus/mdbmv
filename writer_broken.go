@@ -25,7 +25,7 @@ func (w *Writer) rejectIncompatible(ctx context.Context, cause error) {
 	default:
 		return
 	}
-	w.brokenCause = cause
+	w.setBroken(cause)
 	tenure := w.current
 	if tenure == nil || tenure.lost {
 		return
@@ -55,5 +55,17 @@ func (w *Writer) rejectIncompatible(ctx context.Context, cause error) {
 				return
 			}
 		}
+	}
+}
+
+// Caller holds writer.mu. Cache local safety before attempting persistence;
+// observations of another holder must never conceal an already known failure.
+func (w *Writer) setBroken(cause error) {
+	w.brokenCause = cause
+	if w.runtime != nil {
+		w.runtime.mu.Lock()
+		w.runtime.brokenReason = string(errorCode(cause))
+		w.runtime.authorized = false
+		w.runtime.mu.Unlock()
 	}
 }
