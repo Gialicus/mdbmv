@@ -279,3 +279,50 @@ and corrected terminal-error loss and a takeover-test synchronization assumption
 the results above apply to the corrected candidates, rather than those earlier
 runs. The dedicated fixture containers/network are removed after validation;
 unrelated Docker services remain untouched.
+
+## Ticket 07 scenario mapping
+
+Contract: §12 and Appendix B; baseline `1366429`, corrected runtime `8a2b377`,
+projection-monitor assertion correction `803fedb`, orphan reconciliation
+correction `0fe1bf3`. All scenarios exercise the
+user-confirmed processing boundaries with real MongoDB except the pure BSON
+hash fixtures.
+
+| Scenario | Test |
+| --- | --- |
+| ERR-01 infrastructure failures across retry rounds | `TestSourceRetriesInfrastructureBeyondOneRound` |
+| ERR-02 isolate oversized projection, retain old output, apply healthy peers | `TestDeadLetterOversizedProjectionIsolatedFromHealthyBatch` |
+| ERR-02 stream prefix and cross-stream recovery | `TestDeadLetterStreamPrefixesAndCrossStreamResolution` |
+| ERR-03 failed dead-letter transaction cannot advance prefix; retry retains isolated decision | `TestDeadLetterPersistenceFailureKeepsPrefixUncommitted` |
+| ERR-04 stable replay, non-inflating attempts, reopening, numeric-equivalent success/deletion | `TestDeadLetterReplayReopensStableEpisodeAndNumericSuccessResolvesAll` |
+| ERR-04 originating source/lookup records resolved by successful lookup fan-out | `TestDeadLetterStreamPrefixesAndCrossStreamResolution` |
+| Appendix B exact raw BSON episode hashes | `TestFailureEpisodeAppendixB` |
+| Retry labels override codes; unknown/unattributed failures never poison IDs | `TestDeadLetterLabelsAndUnattributedFailuresNeverPoison` |
+| Internal DuplicateKey, InvalidBSON and oversize break the view and block restart | `TestDeadLetterInternalCorruptionBreaksAndSurvivesRestart` |
+| Refresh may finish with isolated dead letters and subsequently resolve them | `TestDeadLetterRefreshCompletesAndRetriesFailedIDs` |
+| Refresh resolves a deleted failed source ID even when no old output exists | `TestDeadLetterRefreshResolvesDeletedSourceWithoutPreviousOutput` |
+| DDL-01 source/lookup drop and rename; no checkpoint through event; offline repair and new baseline | `TestDeadLetterDDLRequiresExplicitRepairAndFullBaseline` |
+
+The implementation conservatively has no current server-code mapping that safely
+establishes UnknownDocument. It does not claim synthetic poisonRetries coverage;
+unfamiliar errors remain infrastructure. See [error-code mapping and exact
+maintenance operations](errors.md) and [independent review](reviews/ticket07.md).
+
+
+## Ticket 07 verification
+
+2026-10-31, final runtime/test candidate `0fe1bf3`:
+`go test -race -coverprofile=... -json ./...` with every documented fixture
+variable and `MDBMV_TEST_CAUSAL_LAG=1`: **passed**, **306.578s**, **87.9%
+statement coverage**, **98 top-level tests / 441 passed cases**, no data races.
+Only the three replica-set branches of sharding-only scenarios skip; each
+corresponding mongos branch passes. No deployment fixture is missing.
+
+Versions: Go **1.27.3** darwin/arm64, driver **v2.9.2**, MongoDB **8.0.32**
+replica set and mongos (both binary versions confirmed during this run).
+`go vet`, gofmt, shell syntax, Markdown local-link and diff checks pass.
+Independent Standards and Spec re-review through `0fe1bf3`: **0 outstanding
+findings on either axis**. Final evidence follows the attribution/bounded-retry
+correction and the separately reproduced orphaned-dead-letter refresh defect;
+it is not evidence from an earlier candidate. Dedicated fixture containers and
+network are removed after validation; unrelated Docker services are untouched.

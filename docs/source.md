@@ -87,7 +87,8 @@ distinguishes history loss (286) from generic fatal stream errors (280).
 | Mutation missing ID, token or clusterTime | `MalformedChangeEvent`, broken. Explicit null IDs are valid. |
 | Unknown event operation | `UnsupportedChangeEvent`, broken. |
 | Size-rejected multi-ID batch | Split into smaller transactions without checkpointing early. |
-| Potential document failure isolated to one ID | Retain uncheckpointed work; ticket 07 adds poison/dead-letter policy. |
+| Proven oversized singleton | Separate fenced dead-letter transaction before checkpoint; retain the decision across persistence retries. See [error mapping](errors.md). |
+| Unattributed singleton error | Infrastructure retry; never authorize checkpoint or arbitrary dead-letter creation. |
 
 This is source-processing evidence, not full-engine conformance. In particular,
 the fixtures verify a paused lookup shard with source and output on another shard,

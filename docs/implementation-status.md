@@ -10,8 +10,8 @@ resolved with fenced leases and current-state materialization. Ticket 04 is
 resolved with source processing and prefix checkpoints; see [source scope](source.md). Ticket 05 is resolved with lookup streams, bounded union fan-out and replay
 from per-collection checkpoints. Ticket 06 is resolved with full baseline scan,
 reconciliation, finite catch-up and whole-view history recovery through
-`Run` / `Refresh`; see [refresh scope](refresh.md). Ticket 07 adds singleton isolation, durable dead letters and explicit offline
-repair; its verification is in progress. Tickets 08–09 remain pending;
+`Run` / `Refresh`; see [refresh scope](refresh.md). Ticket 07 is resolved with singleton isolation, durable dead letters and explicit
+offline repair; see [failure handling](errors.md). Tickets 08–09 remain pending;
 full engine conformance is not claimed.
 
 ## Verified environment
@@ -64,3 +64,20 @@ Static checks pass. Independent Standards and Spec review through `3d02f20`:
 default/optional takeover, lease loss, readiness during refresh and DDL during
 scan are mapped in [conformance](conformance.md). See [review](reviews/ticket06.md)
 for corrected safety races and evidence limits.
+
+
+## Ticket 07 verification
+
+Full corrected suite on `0fe1bf3`, including all documented MongoDB fixtures
+and physical causal-shard pause: **passed**, **306.578s**, **87.9% coverage**,
+**98 top-level tests / 441 passed cases**, no races. The three sharding-only
+replica-set branches skip intentionally and execute through mongos. Static and
+local documentation-link checks pass. Independent Standards and Spec review:
+**0 outstanding findings on each axis**. ERR-01..04, DDL-01 and Appendix B are
+mapped in [conformance](conformance.md); see [review](reviews/ticket07.md).
+
+Unknown server failures remain infrastructure; no unsafe UnknownDocument
+attribution or synthetic poisonRetries coverage is claimed. Offline repair
+requires an explicit expected fence, validates complete compatibility, resets
+all streams atomically and preserves locally sticky failures. A new Writer/Run
+must complete a new baseline. Lifecycle/health/observer remain ticket 08.

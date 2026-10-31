@@ -69,7 +69,8 @@ used concurrently. Every transaction attempt and lease operation has a finite
 `operationTimeoutMs`; transaction retries and commit retries are bounded by
 `flushAttemptLimit` with interruptible jittered backoff. Transient transaction
 errors retry the complete batch. Known size errors reduce batches recursively;
-a failing singleton is returned for later document isolation. Split batches are
+a safely attributed oversized singleton is durably dead-lettered in a separate
+guarded transaction. Other singleton failures stay unresolved. Split batches are
 visible incrementally and remain safe to replay.
 
 An unknown commit result retries the same transaction while retaining the writer
@@ -81,9 +82,9 @@ requires a new fence before replay.
 
 The caller must own the current lifecycle phase/epoch reservation, cancel old
 readers/work after loss, and arrange renewal/retry scheduling. Source streams and checkpoints are now available through
-[`RunSource`](source.md). The remaining orchestration
-pieces, full refresh, document-failure isolation/dead-letter
-creation, and automatic lifecycle/health are later tickets. A direct `Apply`
+[`RunSource`](source.md). [`Run` / `Refresh`](refresh.md) provide full baseline
+and history recovery; [document isolation and offline repair](errors.md) are
+implemented. Automatic lifecycle/health remain ticket 08. A direct `Apply`
 performs no checkpoint and cannot establish that a full view is ready.
 
 Validation is on MongoDB 8.0.32 replica set and mongos with Go driver v2.9.2;

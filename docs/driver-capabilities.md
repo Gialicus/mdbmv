@@ -3,7 +3,8 @@
 Research date: 2026-10-29. Contract: [specification revision 2](../spec.md).
 Status: setup capabilities are implemented and exercised on driver v2.9.2 with MongoDB 8.0.32 replica set and mongos. Ticket 03 also exercises fenced batch materialization and causal session transfer;
 [writer API and limits](writer.md). Ticket 04 adds verified source streams, bounded buffers and prefix checkpoints;
-[source processing](source.md). Lookup streams and full refresh remain pending. [Setup API and tested mappings](setup.md).
+[source processing](source.md). Lookup streams and full refresh are implemented; ticket 07 adds origin-aware
+isolation, dead letters and offline repair. [Setup API and tested mappings](setup.md).
 
 ## Version selection and support policy
 
@@ -23,7 +24,7 @@ Only MongoDB **8.0** is initially targeted. The embedded setup allowlist explici
 | Change streams | `Collection.Watch`, `ChangeStream.Current`, `ResumeToken`, `TryNext`, `RemainingBatchLength`, `SetBatchSize` | One owner per stream; opaque raw token copies; stable options/pipeline; event `_id` and `clusterTime` drive publication. Durable positions belong to the engine, not the driver's current token cache. |
 | Bounded queries and scans | `Find`/`Aggregate` batch size, `Cursor.Next`, `RemainingBatchLength`, `SetBatchSize`, `Close` | Reserve capacity before fetching another driver batch. Count driver-prefetched results as resident items. Avoid `Cursor.All`. Use an ascending `_id` index cursor across all BSON types. |
 | Finite operations and cancellation | Explicit `context.WithTimeout` on every database operation and cursor iteration | Client settings are borrowed and may be unbounded. Cleanup uses its own bounded context after intake cancellation. Join engine tasks before returning from stop. |
-| Error classification | `mongo.ServerError.HasErrorLabel`, concrete command/write errors, `mongo.IsNetworkError`, `mongo.IsTimeout`, `errors.Is` | Labels precede origin-based document attribution. Do not classify by message text. A complete code-to-outcome table remains an implementation deliverable. |
+| Error classification | `mongo.ServerError.HasErrorLabel`, concrete command/write errors, `mongo.IsNetworkError`, `mongo.IsTimeout`, `errors.Is` | Labels precede origin-based document attribution. Do not classify by message text. The [implemented code/label mapping](errors.md) documents conservative attribution. |
 
 BSON APIs and type contracts are documented in the [versioned BSON package](https://pkg.go.dev/go.mongodb.org/mongo-driver/v2@v2.9.2/bson). Session, cursor, transaction and error APIs are documented in the [versioned mongo package](https://pkg.go.dev/go.mongodb.org/mongo-driver/v2@v2.9.2/mongo). Cancellation across server selection, connection establishment and socket I/O is described by the [Go driver context guide](https://www.mongodb.com/docs/drivers/go/current/context/).
 
@@ -61,6 +62,6 @@ No normative contradiction was established by this review. The following are unr
 - The writer serializes commit resolution and locally revokes an unresolved tenure; its injected lost-acknowledgement test passes. Source checkpoint commitId reconciliation is verified in ticket 04. Local cancellation does not prove server abortion.
 - Writer projection uses `$type` missing detection and separate projected lookups in one snapshot; BSON undefined and 9 MiB unused source/foreign fields are covered. Ticket 07 adds singleton isolation and origin-aware classification; see
   [error mapping and operator recovery](errors.md).
-- Full-refresh scan cursor behavior under concurrent modifications, sharded transactions and lease-write conflicts requires synchronized real-server tests.
+- Full-refresh scanning, staging, catch-up and interruption are exercised by ticket 06; see [refresh](refresh.md) and [conformance](conformance.md).
 - The source scenario report also records 8.0 source-stream evidence in both topologies. A conforming full-engine release still requires the remaining scenario matrix, including failover and rolling patches.
 - Earlier sandboxed attempts failed at Go proxy DNS, Docker socket access and Git initialization. A later retry with sandbox escalation succeeded for all three. The environment is now reproducible via `scripts/mongodb-test-env.sh`; setup evidence is recorded separately from pending full-engine acceptance.

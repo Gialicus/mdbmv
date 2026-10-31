@@ -64,8 +64,13 @@ queries, joins all workers, and closes their cursors with separate finite cleanu
 contexts. Durable markers and positions cover unfinished work. The caller's
 client remains usable.
 
-Document isolation/dead-letter creation remains ticket 07. A singleton document
-failure does not become a successful refresh; no prefix is advanced past it.
+A safely attributed oversized singleton can be durably dead-lettered, allowing
+refresh to complete with an observable completeness exception. Refresh also
+scans unresolved dead-letter identities during reconciliation, including deleted
+source IDs with no old output, and resolves their episodes on success.
+Unattributed, infrastructure and safety failures cannot become successful
+refreshes. See
+[failure handling](errors.md).
 Complete lifecycle admission/shutdown, health/metrics and automatic lease
 renewal remain ticket 08; deployment failover/rolling-upgrade proof is ticket 09.
 

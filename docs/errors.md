@@ -17,8 +17,8 @@ There is no tenure-global set of failed IDs or poison counters. A refresh epoch
 can be discarded and safely replayed after failure.
 
 `ProjectionTooLarge` means the final encoded output exceeds 16 MiB; it can be
-dead-lettered immediately after singleton isolation. The fixed projection language currently has no server-code mapping that safely
-establishes `UnknownDocument`. Unfamiliar server failures remain infrastructure
+dead-lettered immediately after singleton isolation. The fixed projection
+language currently has no server-code mapping that safely establishes `UnknownDocument`. Unfamiliar server failures remain infrastructure
 failures and never authorize checkpoint advancement. The §12 `poisonRetries`
 policy applies only after reproducible data dependence has been established;
 this implementation does not infer that from arbitrary singleton errors or
@@ -30,7 +30,8 @@ as null so no source payload, credentials or server diagnostic text is persisted
 `attempts` is the maximum observed consecutive failure count, never an increment
 per replay. Successful application or deletion resolves all database-equivalent
 source IDs across originating streams and error classes. Records are retained;
-a failing replay can reopen a resolved episode. Refresh retries failed IDs.
+a failing replay can reopen a resolved episode. Refresh retries failed IDs,
+including unresolved dead-letter identities absent from both source and output.
 
 ## Classification precedence
 
