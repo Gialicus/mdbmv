@@ -39,7 +39,9 @@ The [fenced writer API](docs/writer.md) acquires renewable leases and applies
 bounded current-state batches with lossless BSON IDs and causal ordering. It
 launches no background tasks; callers drive renewal and batches.
 `tenure.RunSource(ctx)` additionally owns a source reader and flush loop after a
-complete baseline exists. See [source processing and limits](docs/source.md).
+complete baseline exists. `tenure.RunStreams(ctx)` processes source and lookup
+notifications with bounded fan-out and per-collection prefix checkpoints. Callers
+still own renewal and baseline construction. See [stream processing and limits](docs/source.md).
 
 The complete engine contract requires MongoDB 8.0, a replica set or mongos,
 exclusive ownership of output/internal collections, renewable fenced leases,

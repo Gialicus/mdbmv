@@ -13,7 +13,7 @@ construction and history-loss recovery belong to ticket 06; there is no supporte
 production shortcut that manually clears refresh state. Integration fixtures use
 an empty source at a recorded operation-time boundary solely to test this slice.
 `RunSource` does not maintain a view when lookup data changes. Ticket 05 adds
-the draft `RunStreams` boundary described below; its integration acceptance is pending.
+the `RunStreams` boundary described below.
 
 The stream opens at the exact durable timestamp/token, using an empty pipeline,
 simple collation and the configured `streamBatchSize`. Tokens remain opaque raw
@@ -94,13 +94,12 @@ the fixtures verify a paused lookup shard with source and output on another shar
 but cannot certify replica elections or rolling upgrades; see the
 [scenario report](conformance.md).
 
-## Lookup processing draft (ticket 05)
+## Lookup processing (ticket 05)
 
 `Tenure.RunStreams(ctx)` runs the source and one stream per distinct lookup
 collection, opening them in configuration order after the source opens.
 It is mutually exclusive with `RunSource` on the same tenure. Callers still own
-renewal and the complete baseline. This draft has not passed MongoDB integration
-acceptance and does not establish full-engine conformance.
+renewal and the complete baseline. This per-tenure boundary does not establish full-engine conformance.
 
 A lookup handler retains one event until successful enumeration, application and
 checkpoint. Repeated aliases of the same collection share a stream; enumeration
@@ -125,7 +124,10 @@ fenced transaction and logical commit ID. Cancellation stops all workers, joins
 them and closes cursors; this per-tenure boundary does not implement lifecycle
 drain. An interrupted event replays from its durable position.
 
-The initial capacity-one/many-source integration test compiles but cannot run in
-the current sandbox. Zero/one matches, repeated aliases, interrupted enumeration
-and crash replay, concurrent relation changes and early-checkpoint barriers still
-need test-first slices against accessible MongoDB fixtures before ticket closure.
+Integration tests cover capacity one, zero/null/one/many matches, alias union
+with overlapping matches, actual cursor invalidation after the first applied
+block, unchanged checkpoints before exhaustion, volatile-worker cancellation
+and restart, concurrent relation changes, and lookup drop. Crash simulation
+cancels and joins all workers before restarting the same tenure; it demonstrates
+loss of volatile state and durable replay, not OS process termination.
+See [scenario evidence](conformance.md) and [review](reviews/ticket05.md).

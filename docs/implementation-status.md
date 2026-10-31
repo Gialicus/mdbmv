@@ -7,8 +7,8 @@ Ticket 02 is resolved and adds the public `Setup(ctx, database, configs)` API fo
 namespace preflight, required indexes, durable compatibility checks, and atomic
 initialization. It does not start workers or materialize documents. Ticket 03 is
 resolved with fenced leases and current-state materialization. Ticket 04 is
-resolved with source processing and prefix checkpoints; see [source scope](source.md). Tickets
-05–09 remain pending; full engine conformance is not claimed.
+resolved with source processing and prefix checkpoints; see [source scope](source.md). Ticket 05 is resolved with lookup streams, bounded union fan-out and replay
+from per-collection checkpoints. Tickets 06–09 remain pending; full engine conformance is not claimed.
 
 ## Verified environment
 
@@ -38,3 +38,12 @@ profiling passed in 122.339s, **86.2% statement coverage**. `go vet`, gofmt,
 shell syntax and diff checks passed. Independent Standards and Spec reviews have
 zero outstanding findings. See [review](reviews/ticket04.md),
 [source contract](source.md) and [scenario evidence](conformance.md).
+
+## Ticket 05 verification
+
+Full suite including physical shard pause, positive/negative/authenticated
+fixtures: race-enabled tests **passed**, **151.961s**, **86.3% coverage**.
+MongoDB 8.0.32 on replica set and mongos; Go 1.27.3, driver v2.9.2.
+FAN-01..05 and lookup DDL pass at the confirmed `RunStreams` boundary. Static
+checks pass; independent Standards + Spec review has zero outstanding findings.
+See [review](reviews/ticket05.md) and [stream contract](source.md).

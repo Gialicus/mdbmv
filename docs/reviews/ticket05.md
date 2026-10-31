@@ -1,25 +1,29 @@
-# Ticket 05 draft review
+# Ticket 05 review
 
-Baseline: `245832e`; initial draft: `9064358`. Two independent review agents.
+Baseline: `245832e`; implementation: `9064358`, corrections: `fe02101`,
+acceptance tests: `6e5a658`. Two independent review agents inspected the full diff.
 
 ## Standards
 
-0 documented-standard violations. Two judgment findings: duplicate change-stream
-opening logic and source-specific names on shared checkpoint machinery.
-Both addressed by shared `openStream` and stream terminology. Public resource
-bounds and draft limits documented in `docs/source.md`.
+**0 documented-standard violations; 0 outstanding material judgment findings.**
+Initial duplication and source-specific names were corrected by shared
+`openStream` and stream checkpoint terminology. Tests exercise the confirmed
+public `RunStreams` boundary with real MongoDB output/checkpoint assertions,
+command-monitor barriers and actual enumeration-cursor invalidation.
 
 ## Spec
 
-3 findings: shared startup notifications could allow streams to open out of order
-after reopen; incomplete FAN-01..05 tests; missing public resource-bound docs.
-The startup path now uses a distinct notification channel per worker. Resource
-bounds are documented. Integration coverage/execution remains unresolved.
+**0 outstanding findings.** Per-worker startup notifications correct the initial
+opening-order defect. FAN-01..05 now cover zero/null/one/many matches, repeated
+aliases including overlap, capacity one, cursor failure with restart from the
+beginning, no checkpoint during partial enumeration, durable replay after worker
+cancellation, and concurrent source relation changes. Lookup DDL termination is
+also covered. Resource bounds and public per-tenure limits are documented.
 
-## Validation limits
+## Evidence limits
 
-The first integration test compiles. No MongoDB acceptance is claimed: Docker
-socket denied, explicit local MongoDB Ping denied by sandbox. Remaining slices:
-zero/one/many matches with early-checkpoint barriers; capacity bounds; alias union
-including overlap; failure after successful blocks and crash/replay; source
-relation mutation during enumeration and convergence. Ticket remains claimed.
+Crash simulation cancels and joins workers, then restarts the same tenure. It
+proves loss of volatile processing state and durable replay; it does not terminate
+an OS process. Full refresh, dead-letter creation, lifecycle drain, failover and
+rolling-upgrade acceptance remain tickets 06–09. Full-suite results are recorded
+in [conformance](../conformance.md).

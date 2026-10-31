@@ -12,7 +12,7 @@ Status `not run` is not acceptance evidence. Unit-test mappings are added only a
 | CFG-04 | TestNormalizationEquivalenceAndIndependentCopies; TestAppendixCanonicalFixtures | unit passed |
 | CFG-05 | TestLookupsPreserveOrderAndScopedNames | unit passed after review correction |
 | CFG-06 | TestRejectInvalidConfigurations; TestStrictUnicodeAndCanonicalEscaping | unit passed |
-| CFG-07 | TestLookupsPreserveOrderAndScopedNames | scoped config unit passed; union fan-out not implemented |
+| CFG-07 | TestLookupsPreserveOrderAndScopedNames | scoped config unit and TestLookupUnionAndZeroMatches passed |
 | IDX-01 | TestSetupCreatesCompleteInitialStateAndRequiredIndexes; TestSetupAcceptsCompatibleExistingOptionsAndNonUniqueIndex; MongoDB 8.0.32 replica set and mongos unless fixture-specific | setup integration passed; automatic _id indexes accepted, required secondary indexes created |
 | IDX-02 | TestSetupRejectsIndexConflictsWithoutRepair; MongoDB 8.0.32 replica set and mongos unless fixture-specific | setup integration passed; conflicting name/keys/options/collation left unchanged |
 | INIT-01 | TestSetupConcurrentInitializersAdoptOnlyCompatibleState; TestSetupFailureRollsBackAllInitialRecords; MongoDB 8.0.32 replica set and mongos unless fixture-specific | setup integration passed; 8 concurrent initializers, injected failure after inserts rolls back entire record set |
@@ -26,11 +26,11 @@ Status `not run` is not acceptance evidence. Unit-test mappings are added only a
 | PROJ-04 | TestWriterUsesNativeLookupSemanticsAndOriginalPaths; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
 | PROJ-05 | TestWriterUsesNativeLookupSemanticsAndOriginalPaths; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
 | PROJ-06 | TestWriterPreservesBSONValuesAndCurrentIDRepresentation; TestWriterProjectsBaselineAndDeletesAbsentSource; MongoDB 8.0.32 replica set and mongos | writer-boundary integration passed; engine orchestration remains pending |
-| FAN-01 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| FAN-02 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| FAN-03 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| FAN-04 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| FAN-05 | Pending later-ticket implementation; environments available, scenario not executed | not run |
+| FAN-01 | TestLookupChangePropagatesAtCapacityOne; TestLookupUnionAndZeroMatches; TestLookupInterruptedEnumerationReplaysWithoutEarlyCheckpoint; MongoDB 8.0.32 replica set and mongos | per-tenure stream boundary passed; zero/null/one/many matches; checkpoint withheld until query exhaustion |
+| FAN-02 | TestLookupChangePropagatesAtCapacityOne; TestLookupInterruptedEnumerationReplaysWithoutEarlyCheckpoint; MongoDB 8.0.32 replica set and mongos | per-tenure stream boundary passed; capacity 1, bounded query batch, progress across multiple blocks |
+| FAN-03 | TestLookupUnionAndZeroMatches; MongoDB 8.0.32 replica set and mongos | per-tenure stream boundary passed; buyer/seller alias union including overlap and second-alias-only match |
+| FAN-04 | TestLookupInterruptedEnumerationReplaysWithoutEarlyCheckpoint; TestLookupCrashAndConcurrentRelationChangesConverge; MongoDB 8.0.32 replica set and mongos | per-tenure stream boundary passed; actual cursor kill retries enumeration; cancellation/restart discards volatile state and safely replays; old checkpoint retained |
+| FAN-05 | TestLookupCrashAndConcurrentRelationChangesConverge; MongoDB 8.0.32 replica set and mongos | per-tenure stream boundary passed; source moves out of relation and new source enters while lookup query is paused; source writer progresses and both streams converge |
 | BUF-01 | TestSourceBufferKeepsLaterGenerationAndCountsBothSlots; TestSourceLaterUpdateSurvivesDetachedSnapshot | source boundary passed; immutable detached generation and later same-ID work |
 | BUF-02 | TestSourceBufferCapacityOneWakesOnCheckpointAndCancellation; TestSourceCapacityOneProcessesPrefetchedBatchAndTypedIDs; TestSourceCancellationWakesFullBufferAndKeepsClientUsable; TestSourceReleaseStopsIdleReader | source boundary passed; capacity 1, driver batches 2..4, slot accounting and wake-up |
 | SCHED-01 | TestSourceSchedulingRespectsThrottleAndDebounceCeiling; TestSourceReopenPreservesCheckpointThrottle | unit/contract passed; continuous-event debounce ceiling and throttle beyond maxWait |
@@ -55,7 +55,7 @@ Status `not run` is not acceptance evidence. Unit-test mappings are added only a
 | REF-06 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | REF-07 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | REF-08 | Pending later-ticket implementation; environments available, scenario not executed | not run |
-| DDL-01 | TestSourceNamespaceDropIsBrokenWithoutCheckpoint; TestSourceEventPolicyDoesNotAcknowledgeUnsafeEvents | source boundary passed; source drop broken with old token, unsafe event policy contract tests; lookup DDL remains ticket 05 |
+| DDL-01 | TestSourceNamespaceDropIsBrokenWithoutCheckpoint; TestSourceEventPolicyDoesNotAcknowledgeUnsafeEvents | source boundary passed; source and lookup drop broken with old token, unsafe event policy contract tests; lookup: TestLookupDropStopsAllStreamsWithoutCheckpoint |
 | HEALTH-01 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | HEALTH-02 | Pending later-ticket implementation; environments available, scenario not executed | not run |
 | HEALTH-03 | Pending later-ticket implementation; environments available, scenario not executed | not run |
@@ -203,3 +203,25 @@ Spec 0 outstanding. Implementation commits: `fbee5ca`, `70a83ef`.
 
 The dedicated fixture containers/network are removed after verification. Other
 Docker services are unaffected. Full engine conformance remains pending.
+
+## Ticket 05 verification
+
+2026-10-31, Go 1.27.3, MongoDB driver v2.9.2, MongoDB **8.0.32** replica set
+and two-shard cluster through mongos. Full suite with all documented positive,
+negative and authenticated variables plus `MDBMV_TEST_CAUSAL_LAG=1`:
+`go test -race -coverprofile=... -json ./...` **passed**, **151.961s**,
+**86.3% statement coverage**. `go vet`, gofmt, shell syntax and diff checks passed.
+Three sharding-specific replica-set branches intentionally skip and execute on
+mongos. Every target fixture was available.
+
+FAN-01..05 pass at `Tenure.RunStreams(ctx)`, including a killed enumeration
+cursor after the first durable block, unchanged checkpoint before exhaustion,
+requery, cancellation/restart replay and source relation changes during fan-out.
+Crash simulation loses all volatile workers and restarts the same tenure; it is
+not OS process termination. Lookup DDL also stops all streams without passing
+the drop token. See [stream limits](source.md) and the independent
+[Standards + Spec review](reviews/ticket05.md): zero outstanding findings.
+
+The dedicated fixture containers/network were removed after validation; unrelated
+Docker services were left running. Baseline/full refresh, document dead letters,
+complete lifecycle, failover and rolling upgrades remain tickets 06–09.
