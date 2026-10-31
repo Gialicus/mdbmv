@@ -1,5 +1,5 @@
 {
-  "status": "development-engine-tested-deployment-conformance-pending",
+  "status": "conformance-tested",
   "specificationRevision": 2,
   "targetedServerFamilies": [
     "8.0"
@@ -14,7 +14,7 @@
     "testedVersions": [
       "v2.9.2"
     ],
-    "versionVerifiedAt": "2026-10-29",
+    "versionVerifiedAt": "2026-10-31",
     "source": "https://github.com/mongodb/mongo-go-driver/releases/tag/v2.9.2"
   },
   "requiredTopologies": [
@@ -25,16 +25,41 @@
     {
       "serverVersion": "8.0.32",
       "topology": "replicaSet",
-      "scope": "tickets02-08: setup, writer, source/lookup streams, refresh, dead letters, offline repair, Engine lifecycle/health/shutdown; single node; setup additionally authenticated"
+      "scope": "tickets02-09: complete protocol/lifecycle scenario suite; single node; setup additionally authenticated; Engine real connection-closure retry rounds"
     },
     {
       "serverVersion": "8.0.32",
       "topology": "shardedThroughMongos",
-      "scope": "tickets02-08: setup, writer, source/lookup streams, refresh, dead letters, offline repair, Engine lifecycle/health/shutdown; two single-member shards and one config member; writer with ranged-_id sharded inputs; physical causal-shard pause"
+      "scope": "tickets02-09: complete protocol/lifecycle scenario suite; two single-member shards and one config member; ranged-_id sharded source and lookup physically on distinct shards, Engine transactional/causal processing and leadership takeover; physical lookup-shard pause"
+    },
+    {
+      "serverVersions": [
+        "8.0.16",
+        "8.0.32"
+      ],
+      "topology": "replicaSet",
+      "members": 3,
+      "scope": "DEPLOY-01 Engine convergence during actual primary stepdown and rolling patch replacement with concurrent source/lookup writes; not a full standalone suite on patch 8.0.16"
     }
   ],
   "runtimeReleaseAllowlist": [
     "8.0"
   ],
-  "notes": "Tickets02-08 acceptance is recorded in docs/conformance.md. This is not full conformance: active Engine stepdown/rolling-patch and final sharded deployment scenarios remain ticket09. The separate three-voter harness smoke-tested 8.0.16 to 8.0.32 without an active Engine, which does not certify either patch for DEPLOY-01. Future families require explicit testing; startup performs no external lifecycle lookup."
+  "notes": "Conformance is verified for specification revision 2 and the recorded 8.0 profiles/workloads. All required scenario IDs map to passing tests in docs/conformance-matrix.md. The three-voter test covers 8.0.16 to 8.0.32 rolling maintenance; the complete ordinary replica-set/mongos suite runs on 8.0.32. No whole-sharded-cluster rolling upgrade, other family, unconditional TTL convergence guarantee or atomic refresh visibility is claimed. Future families require explicit acceptance testing; startup performs no external lifecycle lookup.",
+  "acceptance": {
+    "date": "2026-10-31",
+    "implementationCommit": "e0144c4",
+    "specificationScenarios": 60,
+    "report": "docs/conformance-matrix.md",
+    "fullSuite": {
+      "elapsedSeconds": 485.249,
+      "statementCoveragePercent": 88.6,
+      "topLevelTests": 118,
+      "passedCases": 498,
+      "intentionalReplicaSetShardingSkips": 4,
+      "raceDetector": true,
+      "cacheDisabled": true
+    },
+    "runtime": "Go 1.27.3 darwin/arm64"
+  }
 }

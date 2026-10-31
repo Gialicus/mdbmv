@@ -39,7 +39,8 @@ bash scripts/mongodb-test-env.sh stop
 The script does not touch unrelated Docker resources. A failed startup retains
 its containers for inspection; use the same stop command to clean them up.
 
-Run the complete suite, including all integration fixtures:
+Run the protocol and lifecycle suite on these fixtures (deployment acceptance
+adds the three-voter fixture and flags in the complete command below):
 
 ```sh
 MDBMV_TEST_CAUSAL_LAG=1 \

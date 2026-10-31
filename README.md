@@ -1,6 +1,6 @@
 # mdbmv
 
-Go implementation in progress of the MongoDB current-state materialized-view
+Go implementation of the MongoDB current-state materialized-view
 engine specified in [spec.md](spec.md), revision 2.
 
 The approved plan is in [implementation-proposal.md](implementation-proposal.md).

@@ -1,49 +1,71 @@
-# Ticket 09 partial implementation review
+# Ticket 09 review
 
-Baseline: `c655647`. Harness implementation: `aa3d5fe`.
-Independent Standards and Spec reviewers examined `git diff c655647...HEAD`
-and rechecked the documentation through `7a5254c`, with no new findings.
-This is a review of the implemented slice, not completion of ticket 09.
+Baseline: `c655647`. Harness: `aa3d5fe`. Deployment tests: `cf5bd23`.
+Review corrections: `e0144c4`. Independent Standards and Spec reviewers examined
+`git diff c655647...HEAD` and rechecked corrections through `e0144c4`.
+The user confirmed public Engine/Setup APIs, real MongoDB output assertions,
+observer delivery and external fault controls before new tests were written.
 
 ## Standards
 
-**0 documented-standard violations; 0 material heuristic findings.**
+**0 documented-standard violations; 0 outstanding material heuristic findings.**
 
-The tracker remains claimed with unchecked acceptance. Dedicated fixture names,
-retained volumes, digest-pinned images, forward-patch validation, dynamic role
-checks and final version checks are appropriately scoped. No production API
-changes or speculative abstractions were introduced.
+Dedicated fixture names, retained volumes, digest-pinned images, forward-patch
+validation and dynamic role checks keep infrastructure operations isolated.
+Maintenance subprocesses and database operations are bounded, subprocesses are
+joined, and stopped lifecycle/client ownership is asserted. The longer test
+functions remain coherent scenario narratives; fixture expressions do not need
+additional abstractions. No production API changes were introduced.
 
 ## Spec
 
-**0 identified defects in the implemented harness; 3 incomplete obligations.**
+**0 outstanding findings through `e0144c4`.**
 
-- DEPLOY-01 requires safe retry and eventual Engine convergence during primary
-  stepdown and rolling patch replacement. Harness smoke checks prove topology
-  control only; active Engine fault tests remain pending.
-- DEPLOY-02 requires transactional lookups, causal reads, uniqueness assumptions
-  and fencing on supported sharded inputs through mongos. Existing writer and
-  physical shard-pause tests provide partial evidence; final public Engine
-  deployment coverage remains pending.
-- Specification §16.3 requires final scenario-to-test mapping, server/driver
-  versions and skipped environments. Final acceptance evidence and release
-  certification remain pending deployment tests.
+The initial network test counted failed aggregates, which could include health
+observations and driver-managed stream retries. It now additionally requires an
+observed public `retry_exhausted` / `retry_round_total` event after startup before
+accepting convergence. A quiet observation interval lets injected failures reach
+processing. Both replica set and mongos pass the strengthened check.
 
-No scope creep found. Public documentation discloses the incomplete acceptance
-instead of treating fixture smoke checks as full Engine proof.
+The matrix now correctly includes R+M for the integration portion of SCHED-01
+and four intentional replica-set skips for sharding-only scenarios. All 60
+specification §16.2 rows map to existing tests and explicit environments.
+Current driver/setup/support documentation is reconciled with implemented scope.
 
-## Validation
+DEPLOY-01 exercises actual stepdown and rolling patch replacement during
+concurrent source/lookup writes, exact final convergence, non-regressing sampled
+output and absence of dead letters. DEPLOY-02 adds Engine orchestration on
+physically separated ranged `_id` sharded inputs, causal event bounds,
+transactional lookup and majority commits, numeric-equivalent uniqueness,
+standby rejection and increasing fences on takeover. Suspended-shard and stale
+writer tests independently prove the database causal/fencing protocols.
 
-Harness startup, actual primary change and rolling patch replacement were
-exercised against real MongoDB 8.0.16 → 8.0.32, preserving per-member data
-volumes. A clean start/stepdown/upgrade run of the final script also passes;
-all three final members report 8.0.32. A repeated upgrade to the same patch
-is rejected before member replacement, with the expected diagnostic.
-The existing full integration suite, all documented positive/negative/auth/
-physical causal-shard-pause fixtures enabled, passes with race detection and
-cache disabled: **371.646s**, **88.5% statement coverage**, **115 top-level
-tests / 490 passed cases**, no races. Three replica-set branches of
-sharding-only scenarios intentionally skip and execute through mongos.
-MongoDB **8.0.32**, Go **1.27.3 darwin/arm64**, driver **v2.9.2**.
-Shell syntax, go vet, changed local Markdown file links, manifest JSON and
-diff checks pass. There are no new Go tests in this partial implementation.
+## Validation and interpretation
+
+A clean targeted DEPLOY-01 run on MongoDB 8.0.16 → 8.0.32 passed in **80.05s**
+(**81.717s** package elapsed with the race detector). The sharded Engine test
+passed through mongos; its replica-set branch intentionally skips. The strengthened
+network-round test passed on both topologies in **22.42s** (**24.091s** package).
+
+An initial deployment test incorrectly required unconditional nil from Stop.
+A short stepdown reproduction showed `ShutdownCleanupFailed` with an
+infrastructure cause after successful convergence. Specification §13 explicitly
+preserves resource-cleanup errors. The corrected test permits only that code
+with infrastructure-only causes, verifies stopped health and zero local streams,
+checks a second Stop is a no-op, and pings the borrowed client. It rejects drain
+failure and unrelated cleanup causes. No production behavior was changed to
+hide diagnostics. The three-run stepdown diagnostic probe also demonstrated
+safe reacquisition after an uncertain commit, including lease-expiry waiting;
+no unconditional convergence-within-TTL promise is made.
+
+The final complete suite on `e0144c4`, with every documented environment flag
+enabled, cache disabled and the race detector, **passes**: **485.249s**, **88.6%
+coverage**, **118 top-level tests / 498 passed cases**, no races. Four replica-set
+branches of sharding-only scenarios intentionally skip and execute through
+mongos. All 60 required scenarios and every named mapping test are verified
+against the final JSON output; see [conformance](../conformance.md). Static checks
+(go vet, gofmt, shell syntax, scenario/test declaration mapping, Markdown local
+file links, JSON and diff checks) pass. Debug instrumentation was removed.
+
+Standards: **0 outstanding**. Spec: **0 outstanding**. Full-suite acceptance and
+release evidence are recorded in the current conformance report and manifest.

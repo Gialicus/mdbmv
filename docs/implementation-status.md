@@ -105,3 +105,28 @@ health; stale authority cannot stay ready. See [API](lifecycle.md),
 final whole-engine release conformance remain ticket 09.
 
 Dedicated fixture containers/network are removed after final verification.
+
+
+## Ticket 09 verification
+
+On `e0144c4`, the final complete suite with every documented environment flag,
+including Engine rolling maintenance and physical shard suspension, passes:
+**485.249s**, **88.6% statement coverage**, **118 top-level tests / 498 passed
+cases**, no races. Four intentional replica-set sharding branches execute
+through mongos. All 60 specification revision 2 scenarios are mapped in the
+[current matrix](conformance-matrix.md), with exact environment/version and
+result disclosure in [conformance](conformance.md). Driver **v2.9.2**, Go
+**1.27.3 darwin/arm64**, MongoDB **8.0.32** on ordinary replica set/mongos;
+three-voter rolling maintenance **8.0.16 → 8.0.32**. Negative version **7.0.43**
+is rejected. Standards and Spec reviews have **0 outstanding findings each**.
+
+The final ticket adds public Engine proof for actual stepdown/rolling patches,
+real closed-connection retry rounds, and sharded input processing/leadership
+transfer. The release manifest records the tested profiles. See
+[deployment reproduction](deployment-testing.md) and [review](reviews/ticket09.md).
+No new runtime API or production behavior was needed. An initial unconditional
+Stop-success test expectation was corrected to preserve the specified
+infrastructure cleanup diagnostic while still verifying stopped tasks/cursors
+and a usable borrowed client. No full-sharded-cluster rolling upgrade, other
+server family, OS process-kill proof or unconditional TTL convergence guarantee
+is claimed. Dedicated fixture resources are removed after verification.

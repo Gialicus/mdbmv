@@ -1,8 +1,69 @@
 # Conformance report
 
-## Ticket 09 partial verification (2026-10-31)
+## Final ticket 09 acceptance — 2026-10-31
 
-**DEPLOY-01/02 remain pending.** The
+Specification revision **2**; implementation **`e0144c4`**, baseline **`c655647`**.
+All **60 required §16.2 scenarios** pass for the declared MongoDB **8.0** family.
+The [current scenario matrix](conformance-matrix.md) maps every ID to tests,
+versions/topologies and results. The older sections below preserve per-ticket
+history and are superseded by this current evidence.
+
+Complete run, every documented environment enabled:
+`go test -count=1 -race -cover -timeout=20m -json ./...` **passed**, **485.249s**,
+**88.6% statement coverage**, **118 top-level tests / 498 passed cases**, no races.
+Go **1.27.3 darwin/arm64**, driver **v2.9.2**, MongoDB **8.0.32** on the ordinary
+replica set and mongos, and a three-voter replica set upgraded from **8.0.16** to
+**8.0.32**. The negative-version fixture reports **7.0.43**; it is rejected and
+is not a supported release. Authentication, standalone/direct-shard negatives,
+physical lookup-shard suspension and actual deployment maintenance were enabled.
+
+The only four skips are the replica-set branches of
+`TestEngineShardedInputsConvergeAcrossLeadership`,
+`TestSetupEnforcesShardKeysAndAcceptsRangedID`,
+`TestSourcePausedShardCannotCompleteCausalPrefix`, and
+`TestWriterProjectsShardedSourceAndLookupThroughMongos`. Every corresponding
+mongos branch passed. No required environment was missing. All 78 distinct
+mapped test names passed, checked against the final Go JSON report.
+
+DEPLOY-01: `TestEngineConvergesAcrossStepdownAndRollingPatch` passed actual
+primary stepdown and rolling binary replacement with Engine processing and
+concurrent majority-acknowledged source/lookup writes (**37** pairs during
+stepdown and **1,356** during upgrade in this run). Output samples do not regress;
+after writes stop, source/lookup values converge exactly, readiness recovers and
+no dead letters appear. All three members report the target version. The test
+also checks the event's causal bound, an unadvanced prefix before application,
+bounded stopped lifecycle state and continued use of the borrowed client.
+An infrastructure-only `ShutdownCleanupFailed` diagnostic is permitted by §13;
+it cannot mask drain failure or unrelated cleanup causes.
+
+ERR-01 additionally passes `TestEngineRetriesClosedConnectionsBeyondRound` on
+both topologies: eight real connection closures and a publicly observed Engine
+retry-round exhaustion beyond the two-attempt limit, followed by convergence
+without dead letters. DEPLOY-02 passes the public Engine through mongos with
+ranged `_id` inputs physically on distinct shards, transactional lookups,
+majority commits, causal event bounds, numeric-equivalent uniqueness and
+increasing fences during leader/standby takeover. Physical shard-pause and
+suspended old-transaction tests independently verify causality/fencing.
+
+Independent [Standards and Spec reviews](reviews/ticket09.md) have **0 outstanding
+findings each** through `e0144c4`. `go vet`, gofmt, shell syntax, JSON, changed
+local Markdown file links, scenario/test declarations and diff checks pass.
+[Reproduction and cleanup](deployment-testing.md), [driver mapping](driver-capabilities.md),
+[release manifest](supported-releases.json), [resource bounds](source.md),
+[refresh visibility](refresh.md), [lifecycle budgets](lifecycle.md), and
+[error classification/offline recovery](errors.md) are public documentation.
+
+The tested sharded fixture has two single-member shard sets and one config
+member; a whole-sharded-cluster rolling upgrade and other server families are
+not claimed. Crash barriers cancel/join volatile workers rather than killing OS
+processes. Convergence is eventual; no unconditional TTL performance guarantee
+is made. Full refresh visibility is incremental, output/internal collections
+are exclusively engine-owned, and durable dead letters remain observable
+exceptions to completeness.
+
+## Initial ticket 09 harness snapshot (superseded by final evidence)
+
+At this earlier snapshot, DEPLOY-01/02 remained pending. The
 [three-voter harness](deployment-testing.md) passes a clean start, actual primary
 stepdown and rolling MongoDB **8.0.16 → 8.0.32** replacement with retained data
 volumes and all three final versions checked. Equal-patch replacement is refused.
@@ -17,8 +78,8 @@ MongoDB **8.0.32** replica set/mongos, driver **v2.9.2**, Go **1.27.3 darwin/arm
 Three replica-set branches intentionally skip sharding-only assertions, which
 execute through mongos. No required existing integration environment was omitted.
 The remainder of this report preserves scenario mappings and historical evidence
-from tickets 01–08. [Partial independent review](reviews/ticket09.md) finds no
-implemented-slice defects, with three acceptance obligations still incomplete.
+from tickets 01–08. The initial independent review found no implemented-slice defects and three
+incomplete obligations; all are closed by the final evidence above.
 
 ## Earlier implementation evidence
 
