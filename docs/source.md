@@ -67,7 +67,8 @@ and returns without draining volatile work. Durable replay covers that work.
 Release, local lease loss and same-writer reacquisition cancel old readers and
 wake capacity/scheduling waits. A delayed terminal error from a retired tenure
 cannot publish broken state or revoke the newly acquired tenure. The borrowed client remains usable. Engine-wide
-drain deadlines, health, metrics and lifecycle arbitration belong to ticket 08.
+drain deadlines, health, metrics and lifecycle arbitration are supplied by
+[Engine](lifecycle.md).
 
 ## Error mapping for this slice
 

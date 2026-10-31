@@ -84,7 +84,8 @@ The caller must own the current lifecycle phase/epoch reservation, cancel old
 readers/work after loss, and arrange renewal/retry scheduling. Source streams and checkpoints are now available through
 [`RunSource`](source.md). [`Run` / `Refresh`](refresh.md) provide full baseline
 and history recovery; [document isolation and offline repair](errors.md) are
-implemented. Automatic lifecycle/health remain ticket 08. A direct `Apply`
+implemented. [Engine](lifecycle.md) supplies automatic lifecycle, renewal and
+health. A direct `Apply`
 performs no checkpoint and cannot establish that a full view is ready.
 
 Validation is on MongoDB 8.0.32 replica set and mongos with Go driver v2.9.2;

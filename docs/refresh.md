@@ -71,8 +71,9 @@ source IDs with no old output, and resolves their episodes on success.
 Unattributed, infrastructure and safety failures cannot become successful
 refreshes. See
 [failure handling](errors.md).
-Complete lifecycle admission/shutdown, health/metrics and automatic lease
-renewal remain ticket 08; deployment failover/rolling-upgrade proof is ticket 09.
+[Engine](lifecycle.md) supplies complete lifecycle admission/shutdown, cached
+health/metrics and automatic lease renewal around this per-tenure API.
+Deployment failover/rolling-upgrade proof remains ticket 09.
 
 Integration tests exercise real MongoDB replica-set and mongos fixtures. Crash
 scenarios cancel/join all workers after acknowledged durable commits, release

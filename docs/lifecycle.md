@@ -84,7 +84,7 @@ from checkpoint durability. Stop joins the dispatcher and emits its final
 shutdown result. An indefinitely blocked caller sink violates the sink contract.
 
 Event kinds include lifecycle, role, lease_acquired, lease_lost, stream_reopen,
-retry_exhausted, state_failure, refresh_phase, fanout_block, fanout_completed,
+retry_exhausted, state_failure, namespace_failure, refresh_phase, fanout_block, fanout_completed,
 checkpoint, dead_letter, dead_letter_resolved, work, health, and shutdown.
 Phase names use the persisted refresh vocabulary. Labels are limited to configured
 view/collection, closed roles, phases, and error/outcome codes; no raw document

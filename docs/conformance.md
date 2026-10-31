@@ -3,6 +3,9 @@
 Specification revision: 2. Go: 1.27.3 darwin/arm64. MongoDB setup/writer: server 8.0.32, Go driver v2.9.2; replica set and mongos.
 
 Status `not run` is not acceptance evidence. Unit-test mappings are added only after verification.
+The initial matrix below preserves the ticket 01–03 snapshot; subsequent
+ticket sections record the expanded verified scope. Current lifecycle evidence
+is in [ticket 08](#ticket-08-lifecycle-scenarios).
 
 | Scenario | Test / environment | Status |
 | --- | --- | --- |
@@ -331,13 +334,15 @@ network are removed after validation; unrelated Docker services are untouched.
 ## Ticket 08 lifecycle scenarios
 
 The public Engine API and observer boundaries were confirmed before writing
-new tests. Implementation is under final race-suite verification and review.
+new tests. The final isolated suite on `f979810` passed with the race detector:
+**372.942s, 88.4% coverage, 115 top-level tests / 490 passed cases**, no races.
+Independent Standards and Spec review has **0 outstanding findings each**.
 All cases below run on the dedicated MongoDB 8.0.32 replica set and mongos;
 fixture absence is a skip, never acceptance evidence.
 
 | Scenario | Public-boundary test / observation |
 | --- | --- |
-| LIFE-01 | `TestEngineBeforeStartAndInvalidAdmission`, `TestEngineConcurrentStartsShareSuccessfulStartup`, `TestEngineFailedConcurrentStartupIsSharedAndStopWaits`, `TestEngineConcurrentRefreshStopAndRestartAfterDrainDeadline`: argument validation, shared startup result/failure, stop waiting startup, refresh serialization and stop admission, fresh lifecycle after failure. `TestEngineCanceledRefreshWaiterCannotAdmitQueuedRefreshDuringStop` verifies a canceled caller does not allow its queued successor through shutdown. |
+| LIFE-01 | `TestEngineBeforeStartAndInvalidAdmission`, `TestEngineConcurrentStartsShareSuccessfulStartup`, `TestEngineFailedConcurrentStartupIsSharedAndStopWaits`, `TestEngineConcurrentRefreshStopAndRestartAfterDrainDeadline`: argument validation, shared startup result/failure, stop waiting startup, refresh serialization and stop admission, fresh lifecycle after failure. `TestEngineCanceledRefreshWaiterCannotAdmitQueuedRefreshDuringStop` verifies a canceled caller does not allow its queued successor through shutdown. `TestEngineRefreshRechecksShutdownAfterWaitingForWriter` checks shutdown priority after a writer-lock wait. |
 | STOP-01 | `TestEngineRunsStopsAndRestartsBorrowedClient`, `TestEngineStopDrainsAcceptedEventsWithoutDebounce`, `TestEngineNormalStopFinishesAcceptedFanoutAndKeepsRenewal`: idle/accepted-buffer/fan-out drain, continued heartbeat, closed streams and usable client. Single-event staging bounds resident intake to one event per stream. |
 | STOP-02 | `TestEngineForcedStopDiscardsAcceptedWorkAndReplaysOnRestart`, `TestEngineConcurrentRefreshStopAndRestartAfterDrainDeadline`: discarded event stays uncheckpointed; new instance and baseline/replay recover it; failed drain permits immediate restart. |
 | STOP-03 | `TestEngineReleaseFailureReportsCleanupFailureAndKeepsClient`, `TestEngineDrainFailureWinsOverReleaseFailure`, `TestEngineRenewalFailureCannotReportSuccessfulDrain`: failed conditional release, shared cleanup budget, error precedence and successful subsequent stop no-op. |

@@ -41,7 +41,7 @@ server's [error-code definitions](https://github.com/mongodb/mongo/blob/r8.0.32/
 and the [driver error interface](https://pkg.go.dev/go.mongodb.org/mongo-driver/v2@v2.9.2/mongo#ServerError)
 are the code/label sources; operation origin is an engine responsibility.
 
-Health snapshots and observer metrics are ticket 08.
+[Engine](lifecycle.md) exposes cached health snapshots and observer metrics.
 
 | Origin / structured code or label | Outcome |
 | --- | --- |
@@ -63,8 +63,8 @@ Retries use bounded rounds and monotonic jittered delays. `Run` / `RunStreams`
 continue infrastructure retry rounds without abandoning events. `Apply` is a
 lower-level bounded call: its caller retains unresolved work and retries it.
 `Refresh` reports `RefreshFailed` on an exhausted admitted round while `Run`
-schedules recovery. Startup and shutdown keep their own finite budgets. Full
-health/observer reporting of retrying mode remains ticket 08.
+schedules recovery. Startup and shutdown keep their own finite budgets.
+[Engine](lifecycle.md) exposes retrying mode and bounded observer reporting.
 
 ## Supported maintenance operation
 

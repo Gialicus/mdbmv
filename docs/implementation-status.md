@@ -11,8 +11,8 @@ resolved with source processing and prefix checkpoints; see [source scope](sourc
 from per-collection checkpoints. Ticket 06 is resolved with full baseline scan,
 reconciliation, finite catch-up and whole-view history recovery through
 `Run` / `Refresh`; see [refresh scope](refresh.md). Ticket 07 is resolved with singleton isolation, durable dead letters and explicit
-offline repair; see [failure handling](errors.md). Ticket 08 adds lifecycle, cached health and observer delivery and is under
-final verification; ticket 09 remains pending;
+offline repair; see [failure handling](errors.md). Ticket 08 is resolved with lifecycle, cached health and observer delivery;
+ticket 09 remains pending;
 full engine conformance is not claimed.
 
 ## Verified environment
@@ -82,3 +82,26 @@ attribution or synthetic poisonRetries coverage is claimed. Offline repair
 requires an explicit expected fence, validates complete compatibility, resets
 all streams atomically and preserves locally sticky failures. A new Writer/Run
 must complete a new baseline. Lifecycle/health/observer are implemented by ticket 08; see [engine contract](lifecycle.md).
+
+
+## Ticket 08 verification
+
+Full corrected suite on `f979810`, all documented MongoDB fixtures and physical
+causal-shard pause enabled: **passed**, **372.942s**, **88.4% statement coverage**,
+**115 top-level tests / 490 passed cases**, no races. Three sharding-only
+replica-set branches intentionally skip and execute through mongos. Actual
+MongoDB versions are **8.0.32** on both topologies; Go **1.27.3 darwin/arm64**,
+driver **v2.9.2**. Static checks and changed local documentation links pass.
+Independent Standards and Spec reviews have **0 outstanding findings each**.
+
+The zero-value Engine now owns startup, acquisition/renewal, per-view Run,
+refresh admission/serialization, conservative cached health and bounded
+normal/forced shutdown. Stop joins every owned task, shares its result, preserves
+durable replay after abandoned work and leaves the borrowed client usable.
+Observer delivery is bounded and best effort. Local safety dominates remote
+health; stale authority cannot stay ready. See [API](lifecycle.md),
+[scenario evidence](conformance.md#ticket-08-lifecycle-scenarios) and
+[review](reviews/ticket08.md). Deployment elections, rolling patch upgrades and
+final whole-engine release conformance remain ticket 09.
+
+Dedicated fixture containers/network are removed after final verification.
