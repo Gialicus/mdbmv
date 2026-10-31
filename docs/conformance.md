@@ -1,5 +1,27 @@
 # Conformance report
 
+## Ticket 09 partial verification (2026-10-31)
+
+**DEPLOY-01/02 remain pending.** The
+[three-voter harness](deployment-testing.md) passes a clean start, actual primary
+stepdown and rolling MongoDB **8.0.16 → 8.0.32** replacement with retained data
+volumes and all three final versions checked. Equal-patch replacement is refused.
+These are harness smoke checks without an active Engine workload and do not
+satisfy either deployment acceptance row.
+
+The existing complete suite, cache disabled and every documented
+positive/negative/authenticated/physical causal-shard-pause fixture enabled,
+passes: `go test -count=1 -race -cover -json ./...`, **371.646s**, **88.5%
+statement coverage**, **115 top-level tests / 490 passed cases**, no races.
+MongoDB **8.0.32** replica set/mongos, driver **v2.9.2**, Go **1.27.3 darwin/arm64**.
+Three replica-set branches intentionally skip sharding-only assertions, which
+execute through mongos. No required existing integration environment was omitted.
+The remainder of this report preserves scenario mappings and historical evidence
+from tickets 01–08. [Partial independent review](reviews/ticket09.md) finds no
+implemented-slice defects, with three acceptance obligations still incomplete.
+
+## Earlier implementation evidence
+
 Specification revision: 2. Go: 1.27.3 darwin/arm64. MongoDB setup/writer: server 8.0.32, Go driver v2.9.2; replica set and mongos.
 
 Status `not run` is not acceptance evidence. Unit-test mappings are added only after verification.
