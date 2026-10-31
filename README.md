@@ -11,8 +11,8 @@ Ticket status and test evidence, rather than this plan, determine completion.
 
 Implemented slices cover configuration validation, canonical fingerprints, and
 database setup, fenced leases, transactional materialization and a bounded source
-stream with durable prefix checkpoints. Lookup streams and full refresh are implemented; document isolation and engine
-lifecycle remain in progress.
+stream with durable prefix checkpoints. Lookup streams and full refresh are implemented; document isolation, dead letters and explicit offline repair are implemented;
+engine lifecycle remains in progress.
 
 ```go
 configs, err := mdbmv.ParseConfigs([]byte(`[
@@ -43,7 +43,8 @@ complete baseline exists. `tenure.RunStreams(ctx)` processes source and lookup
 notifications with bounded fan-out and per-collection prefix checkpoints. Callers
 still own renewal. `tenure.Run(ctx)` builds/reconciles the baseline, recovers
 history loss and continues on the same streams; `tenure.Refresh(ctx)` awaits an
-explicit rebuild. See [refresh](docs/refresh.md) and [stream processing](docs/source.md).
+explicit rebuild. See [refresh](docs/refresh.md), [stream processing](docs/source.md) and
+[failure handling and operator repair](docs/errors.md).
 
 The complete engine contract requires MongoDB 8.0, a replica set or mongos,
 exclusive ownership of output/internal collections, renewable fenced leases,

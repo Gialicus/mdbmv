@@ -33,10 +33,11 @@ type Tenure struct {
 	writer        *Writer
 	holder        string
 	fence         int64
-	lost          bool               // protected by writer.mu
-	sourceRunning bool               // protected by writer.mu
-	sourceCancel  context.CancelFunc // protected by writer.mu
-	viewRun       *viewRun           // protected by writer.mu
+	lost          bool                      // protected by writer.mu
+	sourceRunning bool                      // protected by writer.mu
+	sourceCancel  context.CancelFunc        // protected by writer.mu
+	viewRun       *viewRun                  // protected by writer.mu
+	poison        map[poisonKey]poisonCount // only pending singleton failures; protected by writer.mu
 	lookupRuns    map[string]*sourceRun
 	sourceRun     sourceRun // accessed only by the single active RunSource call
 }
@@ -95,38 +96,46 @@ func (w *Writer) session() (*mongo.Session, error) {
 
 // compatible performs read-only preflight, including the complete resume set.
 // It never initializes or repairs missing durable state.
-func (w *Writer) compatible(ctx context.Context) error {
+func (w *Writer) preflight(ctx context.Context) (setupView, error) {
 	s := &w.store
 	if err := s.deployment(ctx, []NormalizedConfig{w.config}); err != nil {
-		return err
+		return setupView{}, err
 	}
 	v := setupView{config: w.config}
 	for _, name := range observedCollections(w.config) {
 		metadata, err := s.collection(ctx, name, true, false)
 		if err != nil {
-			return err
+			return setupView{}, err
 		}
 		v.identities = append(v.identities, inputIdentity{Collection: name, UUID: *metadata.UUID})
 	}
 	for _, name := range ownedCollections([]NormalizedConfig{w.config}) {
 		metadata, err := s.collection(ctx, name, true, true)
 		if err != nil {
-			return err
+			return setupView{}, err
 		}
 		if metadata == nil {
-			return setupError(StateMismatch, "engine-owned collection missing", nil)
+			return setupView{}, setupError(StateMismatch, "engine-owned collection missing", nil)
 		}
 		found, err := s.checkIndexes(ctx, name)
 		if err != nil {
-			return err
+			return setupView{}, err
 		}
 		for _, required := range requiredIndexes(name) {
 			if !found[required.name] {
-				return setupError(StateMismatch, "required index missing", nil)
+				return setupView{}, setupError(StateMismatch, "required index missing", nil)
 			}
 		}
 	}
-	exists, err := s.inspectState(ctx, v)
+	return v, nil
+}
+
+func (w *Writer) compatible(ctx context.Context) error {
+	v, err := w.preflight(ctx)
+	if err != nil {
+		return err
+	}
+	exists, err := w.store.inspectState(ctx, v)
 	if err != nil {
 		return preserveSetupError(err, "cannot inspect writer state")
 	}

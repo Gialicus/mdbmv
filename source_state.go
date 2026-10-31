@@ -115,30 +115,16 @@ func (t *Tenure) applyStreamBatch(ctx context.Context, ids []bson.RawValue, requ
 		return err
 	}
 	w.causal = laterTimestamp(w.causal, required)
-	return t.streamBatch(ctx, ids, state)
-}
-func (t *Tenure) streamBatch(ctx context.Context, ids []bson.RawValue, state streamPosition) error {
-	w := t.writer
-	err := t.transaction(ctx, func(ctx context.Context) error {
-		if err := t.checkStreamPosition(ctx, state); err != nil {
-			return err
-		}
-		for _, id := range ids {
-			if err := w.materialize(ctx, id); err != nil {
-				return err
-			}
-		}
-		return t.markProgress(ctx)
-	})
-	if !t.lost && len(ids) > 1 && batchLimitError(err) {
-		mid := len(ids) / 2
-		if err = t.streamBatch(ctx, ids[:mid], state); err != nil {
-			return err
-		}
-		return t.streamBatch(ctx, ids[mid:], state)
-	}
+	err := classifySourceError(t.streamBatch(ctx, ids, state))
+	w.rejectIncompatible(ctx, err)
 	return err
 }
+func (t *Tenure) streamBatch(ctx context.Context, ids []bson.RawValue, state streamPosition) error {
+	return t.applyDocuments(ctx, ids, t.positionCollection(state), func(ctx context.Context) error {
+		return t.checkStreamPosition(ctx, state)
+	})
+}
+
 func (t *Tenure) checkpointStream(ctx context.Context, state streamPosition, token bson.Raw, commitID string) error {
 	w := t.writer
 	w.mu.Lock()

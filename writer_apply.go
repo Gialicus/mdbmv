@@ -49,7 +49,9 @@ func (t *Tenure) Apply(ctx context.Context, ids []bson.RawValue, required bson.T
 		}
 	}
 	w.causal = laterTimestamp(w.causal, required)
-	return t.applyBatch(ctx, owned)
+	err := classifySourceError(t.applyBatch(ctx, owned))
+	w.rejectIncompatible(ctx, err)
+	return err
 }
 
 func (t *Tenure) applyBatch(ctx context.Context, ids []bson.RawValue) error {
@@ -64,13 +66,7 @@ func (t *Tenure) applyBatch(ctx context.Context, ids []bson.RawValue) error {
 			}
 			return setupError(BrokenView, "CounterExhausted: guardSeq", nil)
 		}
-		if !t.lost && len(ids) > 1 && batchLimitError(err) {
-			mid := len(ids) / 2
-			if err = t.applyBatch(ctx, ids[:mid]); err != nil {
-				return err
-			}
-			return t.applyBatch(ctx, ids[mid:])
-		}
+
 		if err == nil || t.lost || !hasLabel(err, "TransientTransactionError") {
 			return err
 		}
@@ -103,16 +99,8 @@ func hasLabel(err error, label string) bool {
 	return errors.As(err, &server) && server.HasErrorLabel(label)
 }
 
-func (t *Tenure) applyAttempt(parent context.Context, ids []bson.RawValue) error {
-	w := t.writer
-	return t.transaction(parent, func(ctx context.Context) error {
-		for _, id := range ids {
-			if err := w.materialize(ctx, id); err != nil {
-				return err
-			}
-		}
-		return t.markProgress(ctx)
-	})
+func (t *Tenure) applyAttempt(ctx context.Context, ids []bson.RawValue) error {
+	return t.applyDocuments(ctx, ids, t.writer.config.Source.Collection, nil)
 }
 
 func (t *Tenure) guard(ctx context.Context) error {

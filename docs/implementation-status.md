@@ -10,7 +10,8 @@ resolved with fenced leases and current-state materialization. Ticket 04 is
 resolved with source processing and prefix checkpoints; see [source scope](source.md). Ticket 05 is resolved with lookup streams, bounded union fan-out and replay
 from per-collection checkpoints. Ticket 06 is resolved with full baseline scan,
 reconciliation, finite catch-up and whole-view history recovery through
-`Run` / `Refresh`; see [refresh scope](refresh.md). Tickets 07–09 remain pending;
+`Run` / `Refresh`; see [refresh scope](refresh.md). Ticket 07 adds singleton isolation, durable dead letters and explicit offline
+repair; its verification is in progress. Tickets 08–09 remain pending;
 full engine conformance is not claimed.
 
 ## Verified environment

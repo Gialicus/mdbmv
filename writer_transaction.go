@@ -28,7 +28,7 @@ func (t *Tenure) transaction(parent context.Context, work func(context.Context) 
 	}()
 	sc := mongo.NewSessionContext(ctx, s)
 	if err = t.guard(sc); err != nil {
-		return err
+		return classifyInternalError(err)
 	}
 	if err = work(sc); err != nil {
 		return err

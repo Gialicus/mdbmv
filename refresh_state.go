@@ -166,7 +166,20 @@ func (t *Tenure) scanRefresh(ctx context.Context, generation int64, boundary bso
 		if id.Type == 0 {
 			return setupError(StateMismatch, "refresh ID missing", nil)
 		}
-		if err = t.refreshTransaction(ctx, generation, phase, func(ctx context.Context) error { return w.materialize(ctx, id) }); err != nil {
+		w.mu.Lock()
+		err = t.sourceAuthority()
+		if err == nil {
+			err = w.compatible(ctx)
+		}
+		if err == nil {
+			err = t.applyDocuments(ctx, []bson.RawValue{id}, w.config.Source.Collection, func(ctx context.Context) error {
+				return t.checkRefresh(ctx, generation, phase)
+			})
+		}
+		err = classifySourceError(err)
+		w.rejectIncompatible(ctx, err)
+		w.mu.Unlock()
+		if err != nil {
 			return err
 		}
 	}

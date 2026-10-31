@@ -73,10 +73,8 @@ func (t *Tenure) runAllStreams(parent context.Context) error {
 	var first error
 	for range names {
 		err := <-results
-		if first == nil {
-			first = err
-			cancel()
-		}
+		first = preferProcessingFailure(first, err)
+		cancel()
 	}
 	return first
 }

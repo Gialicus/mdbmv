@@ -74,6 +74,9 @@ func (t *Tenure) processStreams(ctx context.Context, run func(context.Context) e
 	if w.current != t || t.lost && w.brokenCause == nil {
 		return t.lostError()
 	}
+	if w.brokenCause != nil {
+		err = preferProcessingFailure(err, w.brokenCause)
+	}
 	if !t.lost {
 		w.rejectIncompatible(ctx, err)
 	}
@@ -108,13 +111,7 @@ func (t *Tenure) sourceEpoch(parent context.Context, state streamPosition, opene
 	cleanup, done := context.WithTimeout(context.Background(), w.store.timeout)
 	closeErr := stream.Close(cleanup)
 	done()
-	if readErr != nil && !errors.Is(readErr, context.Canceled) && !errors.Is(readErr, context.DeadlineExceeded) {
-		return readErr
-	}
-	if err != nil {
-		return err
-	}
-	return closeErr
+	return preferProcessingFailure(preferProcessingFailure(err, readErr), closeErr)
 }
 func (t *Tenure) readSource(ctx context.Context, stream *mongo.ChangeStream, b *sourceBuffer) error {
 	for ctx.Err() == nil {
@@ -228,12 +225,12 @@ func (t *Tenure) retrySource(ctx context.Context, fn func() error, progress *sou
 }
 
 // Labels win over codes. Unknown failures remain infrastructure; a singleton
-// data failure stays uncheckpointed until ticket 07 adds document isolation.
+// data failure is attributed only at its projection operation.
 func classifySourceError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if hasLabel(err, "TransientTransactionError") || hasLabel(err, "UnknownTransactionCommitResult") {
+	if hasLabel(err, "TransientTransactionError") || hasLabel(err, "UnknownTransactionCommitResult") || mongo.IsNetworkError(err) || mongo.IsTimeout(err) {
 		return err
 	}
 	var server mongo.ServerError
@@ -245,7 +242,7 @@ func classifySourceError(err error) error {
 			return setupError(RefreshRequired, "source history is unavailable", err)
 		}
 	}
-	for _, code := range []int{13, 18, 2, 9, 20, 72, 73, 115, 260, 280} {
+	for _, code := range []int{13, 18, 2, 9, 20, 22, 59, 66, 72, 73, 115, 121, 168, 260, 280, 11000, 15999, 40324} {
 		if server.HasErrorCode(code) {
 			return setupError(StateMismatch, "source operation is unsupported or unauthorized", err)
 		}

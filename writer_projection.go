@@ -23,11 +23,11 @@ func selectedFields(fields []string, mapping map[string]string) bson.D {
 func (w *Writer) aggregateOne(ctx context.Context, pipeline mongo.Pipeline) (bson.Raw, error) {
 	cursor, err := w.store.db.Collection(w.config.Source.Collection).Aggregate(ctx, pipeline, options.Aggregate().SetCollation(binaryCollation()).SetBatchSize(1))
 	if err != nil {
-		return nil, err
+		return nil, classifyProjectionError(err)
 	}
 	defer w.store.closeCursor(cursor)
 	if !cursor.Next(ctx) {
-		return nil, cursor.Err()
+		return nil, classifyProjectionError(cursor.Err())
 	}
 	return append(bson.Raw(nil), cursor.Current...), nil
 }
@@ -86,17 +86,28 @@ func (w *Writer) materialize(ctx context.Context, id bson.RawValue) error {
 			}
 		}
 	}
+	// Check the final document before any output mutation. This attributes size
+	// failure to the projection, rather than to an internal command envelope.
+	if source != nil {
+		raw, marshalErr := bson.Marshal(projection)
+		if marshalErr != nil {
+			return setupError(StateMismatch, "driver could not preserve projected BSON", marshalErr)
+		}
+		if len(raw) > 16<<20 {
+			return &documentFailure{class: "ProjectionTooLarge"}
+		}
+	}
 	output := w.store.db.Collection(w.config.ViewName)
 	// Delete + insert also handles a database-equivalent old numeric _id whose
 	// raw representation differs from the current source's immutable _id.
 	if _, err = output.DeleteOne(ctx, bson.D{{Key: "_id", Value: bson.D{{Key: "$eq", Value: id}}}}, options.DeleteOne().SetCollation(binaryCollation())); err != nil {
-		return err
+		return classifyInternalError(err)
 	}
 	if source != nil {
 		if _, err = output.InsertOne(ctx, projection); err != nil {
-			return err
+			return classifyInternalError(err)
 		}
 	}
 	_, err = w.store.db.Collection(deadLettersCollection).UpdateMany(ctx, bson.D{{Key: "viewName", Value: w.config.ViewName}, {Key: "sourceId", Value: bson.D{{Key: "$eq", Value: id}}}, {Key: "resolved", Value: false}}, mongo.Pipeline{bson.D{{Key: "$set", Value: bson.D{{Key: "resolved", Value: true}, {Key: "resolvedAt", Value: "$$NOW"}}}}}, options.UpdateMany().SetCollation(binaryCollation()))
-	return err
+	return classifyInternalError(err)
 }

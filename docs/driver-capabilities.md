@@ -59,7 +59,8 @@ No normative contradiction was established by this review. The following are unr
 
 - Metadata and permission preflight must prove the exact collection profile without writes, including encryption and shard keys. Limited database CRUD privileges alone are insufficient.
 - The writer serializes commit resolution and locally revokes an unresolved tenure; its injected lost-acknowledgement test passes. Source checkpoint commitId reconciliation is verified in ticket 04. Local cancellation does not prove server abortion.
-- Writer projection uses `$type` missing detection and separate projected lookups in one snapshot; BSON undefined and 9 MiB unused source/foreign fields are covered. Singleton failures are returned for ticket 07 isolation.
+- Writer projection uses `$type` missing detection and separate projected lookups in one snapshot; BSON undefined and 9 MiB unused source/foreign fields are covered. Ticket 07 adds singleton isolation and origin-aware classification; see
+  [error mapping and operator recovery](errors.md).
 - Full-refresh scan cursor behavior under concurrent modifications, sharded transactions and lease-write conflicts requires synchronized real-server tests.
 - The source scenario report also records 8.0 source-stream evidence in both topologies. A conforming full-engine release still requires the remaining scenario matrix, including failover and rolling patches.
 - Earlier sandboxed attempts failed at Go proxy DNS, Docker socket access and Git initialization. A later retry with sandbox escalation succeeded for all three. The environment is now reproducible via `scripts/mongodb-test-env.sh`; setup evidence is recorded separately from pending full-engine acceptance.

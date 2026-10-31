@@ -258,7 +258,7 @@ func TestWriterRollsBackOutputAndDeadLetterResolutionTogether(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			configureWriterFailure(t, ctx, db, bson.D{{Key: "skip", Value: 1}}, bson.D{{Key: "failCommands", Value: bson.A{"update"}}, {Key: "errorCode", Value: int32(2)}, {Key: "errorLabels", Value: bson.A{}}})
+			configureWriterFailure(t, ctx, db, bson.D{{Key: "skip", Value: 1}}, bson.D{{Key: "failCommands", Value: bson.A{"update"}}, {Key: "errorCode", Value: int32(50)}, {Key: "errorLabels", Value: bson.A{}}})
 			if err := tenure.Apply(ctx, []bson.RawValue{rawID(t, 1)}, bson.Timestamp{}); err == nil {
 				t.Fatal("expected injected resolution failure")
 			}
