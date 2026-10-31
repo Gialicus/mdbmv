@@ -55,11 +55,11 @@ func (t *Tenure) Run(ctx context.Context) error {
 					}
 					refresh = false
 				case request := <-requests:
-					select {
-					case <-request.shutdown:
-						request.result <- setupError(ShuttingDown, "refresh was queued at shutdown", nil)
-						continue
-					default:
+					if request.shutdown != nil {
+						if _, err := t.refreshAdmission(request.shutdown); err != nil {
+							request.result <- err
+							continue
+						}
 					}
 					cancel()
 					retiredErr := classifySourceError(<-done)
@@ -183,24 +183,14 @@ func (t *Tenure) refreshCounterFailure(ctx context.Context) error {
 func (t *Tenure) Refresh(ctx context.Context) error { return t.refresh(ctx, nil) }
 
 func (t *Tenure) refresh(ctx context.Context, shutdown <-chan struct{}) error {
-	select {
-	case <-shutdown:
-		return setupError(ShuttingDown, "engine is stopping", nil)
-	default:
-	}
-	t.writer.mu.Lock()
-	authorityErr := t.sourceAuthority()
-	run := t.viewRun
-	t.writer.mu.Unlock()
-	select {
-	case <-shutdown:
-		return setupError(ShuttingDown, "engine is stopping", nil)
-	default:
-	}
-	if authorityErr != nil {
-		return authorityErr
+	run, err := t.refreshAdmission(shutdown)
+	if err != nil {
+		return err
 	}
 	if run == nil {
+		if shutdown != nil {
+			return setupError(NotLeader, "view runner is not active", nil)
+		}
 		return setupError(NotRunning, "Run must be active before Refresh", nil)
 	}
 	request := refreshRequest{result: make(chan error, 1), shutdown: shutdown}
@@ -261,4 +251,26 @@ func (t *Tenure) refreshRequired(ctx context.Context) (bool, error) {
 		required = required || r.Lookup("position", "kind").StringValue() == "uninitialized"
 	}
 	return required, nil
+}
+
+// The receiver repeats this check after a queued send. Sending a request is not
+// admission: a canceled previous caller may leave its rebuild running.
+func (t *Tenure) refreshAdmission(shutdown <-chan struct{}) (*viewRun, error) {
+	if stopRequested(shutdown) {
+		return nil, setupError(ShuttingDown, "engine is stopping", nil)
+	}
+	t.writer.mu.Lock()
+	err := t.sourceAuthority()
+	run := t.viewRun
+	t.writer.mu.Unlock()
+	if stopRequested(shutdown) {
+		return nil, setupError(ShuttingDown, "engine is stopping", nil)
+	}
+	if shutdown != nil && err != nil {
+		if errorCode(err) == LeaseLost {
+			return nil, setupError(NotLeader, "local tenure lost authority before admission", err)
+		}
+		return nil, setupError(BrokenView, "view requires operator repair", err)
+	}
+	return run, err
 }
