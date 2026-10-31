@@ -69,3 +69,10 @@ file links, JSON and diff checks) pass. Debug instrumentation was removed.
 
 Standards: **0 outstanding**. Spec: **0 outstanding**. Full-suite acceptance and
 release evidence are recorded in the current conformance report and manifest.
+
+
+Both reviewers additionally rechecked the final evidence/manifest commit
+`e3e27c6`, independently verifying the JSON counts, every mapped test, all 60
+scenario IDs and disclosed version/topology limits. Final result remains
+**Standards 0 outstanding; Spec 0 outstanding**. Dedicated fixture cleanup
+completed and Docker inspection confirms no mdbmv fixture resources remain.
