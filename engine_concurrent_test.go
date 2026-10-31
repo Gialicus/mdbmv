@@ -310,17 +310,17 @@ func TestEngineRefreshRechecksShutdownAfterWaitingForWriter(t *testing.T) {
 	for _, uri := range integrationURIs(t) {
 		t.Run(uri, func(t *testing.T) {
 			reached := make(chan struct{}, 1)
-			var builds atomic.Int32
+			var armed atomic.Bool
 			monitor := &event.CommandMonitor{Started: func(ctx context.Context, e *event.CommandStartedEvent) {
-				if e.CommandName == "buildInfo" && builds.Add(1) == 3 {
+				if e.CommandName == "buildInfo" && armed.CompareAndSwap(true, false) {
 					reached <- struct{}{}
 					<-ctx.Done()
 				}
 			}}
 			db, ctx := setupFixture(t, uri, monitor)
 			config := engineConfig()
-			// Keep the operation alive until Stop cancels it; the short default
-			// can expire while mongos is busy before the assertion runs.
+			// Arm after Start: sharded setup can repeat deployment preflight.
+			// The barrier targets the next writer operation, never startup.
 			operation := int64(5000)
 			config.Options.OperationTimeoutMs = &operation
 			var engine mdbmv.Engine
@@ -328,6 +328,7 @@ func TestEngineRefreshRechecksShutdownAfterWaitingForWriter(t *testing.T) {
 			if err := engine.Start(ctx, db, []mdbmv.Config{config}, nil); err != nil {
 				t.Fatal(err)
 			}
+			armed.Store(true)
 			select {
 			case <-reached:
 			case <-ctx.Done():
