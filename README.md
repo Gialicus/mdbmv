@@ -1,5 +1,7 @@
 # mdbmv
 
+![mdbmv: MongoDB materialized view](docs/logo.jpg)
+
 Go implementation of the MongoDB current-state materialized-view
 engine specified in [spec.md](spec.md), revision 2.
 
@@ -59,8 +61,8 @@ The complete engine contract requires MongoDB 8.0, a replica set or mongos,
 exclusive ownership of output/internal collections, renewable fenced leases,
 and majority-durable transactional updates. It provides eventual consistency;
 full refreshes are visible incrementally. Durably dead-lettered documents are
-an observable exception to completeness. Conformance evidence and the remaining deployment scenarios are tracked in
-[scenario evidence](docs/conformance.md).
+an observable exception to completeness. Tested scope, versions and limits are
+in [scenario evidence](docs/conformance.md).
 
 ## Local verification
 

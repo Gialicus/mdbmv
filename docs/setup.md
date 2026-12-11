@@ -47,8 +47,8 @@ exception does not apply to future materialization transactions.
 ## Metadata and permissions
 
 The setup allowlist is embedded from [supported-releases.json](supported-releases.json).
-Only family 8.0 with stable FCV 8.0 is enabled. Its current evidence is setup on
-8.0.32, not full-engine certification. `buildInfo`, `hello`, `getCmdLineOpts`,
+Only family 8.0 with stable FCV 8.0 is enabled. The tested scope for that family
+is the [conformance report](conformance.md). `buildInfo`, `hello`, `getCmdLineOpts`,
 `getParameter`, and `connectionStatus` establish capabilities and privileges.
 Standalone and shard/config-server direct connections fail. No external version
 or lifecycle service is consulted. Unknown metadata fails closed.

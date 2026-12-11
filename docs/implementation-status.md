@@ -11,9 +11,10 @@ resolved with source processing and prefix checkpoints; see [source scope](sourc
 from per-collection checkpoints. Ticket 06 is resolved with full baseline scan,
 reconciliation, finite catch-up and whole-view history recovery through
 `Run` / `Refresh`; see [refresh scope](refresh.md). Ticket 07 is resolved with singleton isolation, durable dead letters and explicit
-offline repair; see [failure handling](errors.md). Ticket 08 is resolved with lifecycle, cached health and observer delivery;
-ticket 09 remains pending;
-full engine conformance is not claimed.
+offline repair; see [failure handling](errors.md). Ticket 08 is resolved with lifecycle, cached health and observer delivery.
+Ticket 09 is resolved: all 60 specification revision 2 scenarios pass on the
+declared MongoDB 8.0 family. The current mapping, versions and limits are in
+[conformance](conformance.md) and the [scenario matrix](conformance-matrix.md).
 
 ## Verified environment
 
@@ -21,6 +22,8 @@ full engine conformance is not claimed.
 - MongoDB **8.0.32**: single-node replica set, authenticated replica set,
   and a cluster through mongos (two shards since ticket 04).
 - Negative fixtures: standalone, MongoDB 7 replica set, direct shard connection.
+- Three-voter rolling maintenance **8.0.16 → 8.0.32**, recorded in
+  [conformance](conformance.md).
 - Reproducible lifecycle: `bash scripts/mongodb-test-env.sh start|stop`.
 - Git branch `implement/mdbmv-go`; baseline before ticket 02 implementation is
   `5d482f4`. Earlier sandbox restrictions were overcome with escalation.
@@ -101,8 +104,9 @@ durable replay after abandoned work and leaves the borrowed client usable.
 Observer delivery is bounded and best effort. Local safety dominates remote
 health; stale authority cannot stay ready. See [API](lifecycle.md),
 [scenario evidence](conformance.md#ticket-08-lifecycle-scenarios) and
-[review](reviews/ticket08.md). Deployment elections, rolling patch upgrades and
-final whole-engine release conformance remain ticket 09.
+[review](reviews/ticket08.md). At this ticket's close, deployment elections,
+rolling patch upgrades and final whole-engine release conformance were still
+ticket 09. The next section records their result.
 
 Dedicated fixture containers/network are removed after final verification.
 

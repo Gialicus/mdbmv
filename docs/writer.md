@@ -88,7 +88,7 @@ implemented. [Engine](lifecycle.md) supplies automatic lifecycle, renewal and
 health. A direct `Apply`
 performs no checkpoint and cannot establish that a full view is ready.
 
-Validation is on MongoDB 8.0.32 replica set and mongos with Go driver v2.9.2;
-[scenario evidence](conformance.md) lists the actual scope. Failover, rolling
-patches and full-engine conformance remain pending. Batch-size error codes
-10334, 257 and 388 come from the [MongoDB 8.0 error-code definitions](https://raw.githubusercontent.com/mongodb/mongo/v8.0/src/mongo/base/error_codes.yml).
+Validation is on MongoDB 8.0.32 replica set and mongos with Go driver v2.9.2.
+[Scenario evidence](conformance.md) is the record of tested scope, including
+elections, rolling patches and the claimed 8.0 conformance limits. Batch-size
+error codes 10334, 257 and 388 come from the [MongoDB 8.0 error-code definitions](https://raw.githubusercontent.com/mongodb/mongo/v8.0/src/mongo/base/error_codes.yml).
